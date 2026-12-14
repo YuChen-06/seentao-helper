@@ -26,8 +26,12 @@ git commit -m "release: vX.Y.Z"
 git tag vX.Y.Z && git push origin main --tags
 ```
 
-`release` workflow 会校验 tag 与 `@version`、CHANGELOG 是否包含该版本，然后上传
-`seentao-helper.user.js` 作为 Release 资产。
+`release` workflow 会校验：tag 与 `@version` 一致、CHANGELOG 含该版本、许可证行、
+体积 < 2 MB、无 `eval`/`new Function`，并要求 tag 里的 `seentao-helper.user.js`
+与 `origin/develop` 的构建产物逐字节一致，然后上传为 Release 资产。
+
+该比较依赖「develop 的产物已经过 CI 验证并保持与 main 同步」；如果先改 main 文件再打 tag，
+工作流会失败，这是有意设计。
 
 ## Greasy Fork 更新
 

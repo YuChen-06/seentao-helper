@@ -2,7 +2,7 @@
 
 - 名称：`Seentao Helper — 新道云学习助手`
 - 命名空间：`https://github.com/YuChen-06/seentao-helper`
-- 版本：取自 `seentao-helper.user.js`（当前 0.2.1）
+- 版本：自动取自 `seentao-helper.user.js` 的 `@version`（不要在文案里写死）
 - 许可证：MIT
 - 适用站点：`https://edu.seentao.com/runner_web/*`
 - 语言：中文（简体）
