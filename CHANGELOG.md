@@ -3,6 +3,14 @@
 All notable changes to this project are documented here. Format roughly follows
 [Keep a Changelog](https://keepachangelog.com/), versions follow SemVer.
 
+## [0.2.1] — 2026-12-14
+
+### Changed
+
+- Userscript metadata now carries `@homepageURL`, `@updateURL`, `@downloadURL`
+  (raw `main`), so Tampermonkey can auto-update outside Greasy Fork.
+- No behavioural change.
+
 ## [0.2.0] — 2026-12-14
 
 ### Added
