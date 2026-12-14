@@ -62,6 +62,8 @@ Chrome 138+ 需要在 `chrome://extensions` 里为 Tampermonkey 打开 **开发�
 
 ## 开发
 
+源码、测试、文档与 CI 位于 `develop` 分支；`main` 只保留可直接安装的 `seentao-helper.user.js` 与发布文件。
+
 ```bash
 npm run build   # src/lib.js + src/app.js -> seentao-helper.user.js
 npm test        # node:test 单元测试（ZIP/CRC32/Markdown/身份解析）
