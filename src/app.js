@@ -810,7 +810,8 @@
         tasks: project.tasks.map((task) => {
           let content = task.content || "";
           for (const [url, info] of urlMap) {
-            if (info.chapterDir === chapter.dir) content = content.split(url).join(`图片/${info.name}`);
+            const target = info.chapterDir === chapter.dir ? `图片/${info.name}` : `../${info.chapterDir}/图片/${info.name}`;
+            content = content.split(url).join(target);
           }
           return { ...task, content };
         }),

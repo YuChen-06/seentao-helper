@@ -15,6 +15,7 @@ All notable changes to this project are documented here. Format roughly follows
   publishes only `classId`. Test helpers load only with `seentao-helper.testMode=1`.
 - Inline images in teaching text are actually downloaded, type-checked, deduplicated and
   rewritten to package-relative paths (the old `includeInlineImages` switch was inert).
+  Images shared by two chapters link back with `../0N-chapter/图片/...`.
 - Downloads: abort in-flight requests on cancel, stop retrying after cancel, reject HTML
   responses, validate PDF/PPTX/image magic bytes, enforce a per-file size limit.
 - Release workflow also checks CHANGELOG and bundle size/no-eval; repo docs refreshed.
