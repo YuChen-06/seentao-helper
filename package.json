@@ -1,0 +1,17 @@
+{
+  "name": "seentao-helper",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Userscript for edu.seentao.com: course outline, material download, Markdown/ZIP export",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test tests/lib.test.mjs",
+    "check": "node --check seentao-helper.user.js && node scripts/check.mjs",
+    "ci": "npm run build && npm run check && npm test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

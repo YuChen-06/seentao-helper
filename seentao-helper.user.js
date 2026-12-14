@@ -1,0 +1,1327 @@
+// ==UserScript==
+// @name         Seentao Helper
+// @name:zh-CN   Seentao 学习助手
+// @namespace    https://github.com/YuChen-06/seentao-helper
+// @version      0.1.0
+// @description  Read-only helper for edu.seentao.com: course outline, material download and Markdown/ZIP export. No auto-answers, no progress faking.
+// @description:zh-CN Seentao 教学平台只读增强：课程目录、资料批量下载、Markdown/ZIP 归档。不自动答题、不伪造学习进度。
+// @author       YuChen-06
+// @license      MIT
+// @match        https://edu.seentao.com/runner_web/*
+// @grant        GM_xmlhttpRequest
+// @grant        GM_setValue
+// @grant        GM_getValue
+// @grant        GM_registerMenuCommand
+// @grant        unsafeWindow
+// @connect      edu.seentao.com
+// @connect      api.seentao.com
+// @connect      dbe3-public.oss-cn-beijing.aliyuncs.com
+// @connect      oss-public.seentao.com
+// @connect      pbu-public.oss-cn-beijing.aliyuncs.com
+// @run-at       document-start
+// @supportURL   https://github.com/YuChen-06/seentao-helper/issues
+// ==/UserScript==
+
+/* Build: 2026-12-14 — generated from src/lib.js + src/app.js; do not edit here. */
+
+/*
+ * Seentao Helper — pure helpers (no DOM, no GM APIs).
+ *
+ * These functions are unit-tested with node:test and concatenated into
+ * seentao-helper.user.js by scripts/build.mjs. Keep them dependency-free.
+ */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === "object" && module.exports) module.exports = api;
+  root.SeentaoLib = api;
+})(typeof globalThis !== "undefined" ? globalThis : this, function () {
+  "use strict";
+
+  const ILLEGAL = /[<>:"/\\|?*\u0000-\u001f]/g;
+
+  function safeName(name, fallback = "file", limit = 120) {
+    const cleaned = String(name || "")
+      .replace(ILLEGAL, "_")
+      .replace(/\s+/g, " ")
+      .replace(/^[.\s]+|[.\s]+$/g, "");
+    return (cleaned || fallback).slice(0, limit);
+  }
+
+  function slug(text, limit = 60) {
+    const cleaned = String(text || "")
+      .replace(ILLEGAL, "-")
+      .replace(/\s+/g, "-")
+      .replace(/^[-.]+|[-.]+$/g, "");
+    return (cleaned || "untitled").slice(0, limit);
+  }
+
+  function pad2(value) {
+    return String(value).padStart(2, "0");
+  }
+
+  function typeLabel(code) {
+    return (
+      {
+        1: "视频",
+        2: "文档",
+        5: "随堂测验",
+        6: "团队成果",
+        7: "画板",
+        11: "实践",
+      }[code] || "其他"
+    );
+  }
+
+  /* ------------------------------------------------------------------ *
+   * ZIP (store only) — enough for a course package, no dependencies.
+   * ------------------------------------------------------------------ */
+
+  const CRC_TABLE = (() => {
+    const table = new Uint32Array(256);
+    for (let i = 0; i < 256; i += 1) {
+      let c = i;
+      for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      table[i] = c >>> 0;
+    }
+    return table;
+  })();
+
+  function crc32(bytes) {
+    let crc = 0xffffffff;
+    for (let i = 0; i < bytes.length; i += 1) crc = CRC_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+    return (crc ^ 0xffffffff) >>> 0;
+  }
+
+  function utf8(text) {
+    return new TextEncoder().encode(text);
+  }
+
+  function dosDateTime(date) {
+    const year = Math.max(1980, date.getFullYear());
+    return {
+      time: ((date.getHours() & 31) << 11) | ((date.getMinutes() & 63) << 5) | ((date.getSeconds() / 2) & 31),
+      date: (((year - 1980) & 127) << 9) | (((date.getMonth() + 1) & 15) << 5) | (date.getDate() & 31),
+    };
+  }
+
+  function makeZip(files, when = new Date()) {
+    const stamp = dosDateTime(when);
+    const chunks = [];
+    const central = [];
+    let offset = 0;
+
+    for (const file of files) {
+      const nameBytes = utf8(file.path);
+      const data = file.data instanceof Uint8Array ? file.data : utf8(String(file.data ?? ""));
+      const crc = crc32(data);
+
+      const local = new Uint8Array(30 + nameBytes.length);
+      const view = new DataView(local.buffer);
+      view.setUint32(0, 0x04034b50, true);
+      view.setUint16(4, 20, true); // version needed
+      view.setUint16(6, 0x0800, true); // UTF-8 flag
+      view.setUint16(8, 0, true); // store
+      view.setUint16(10, stamp.time, true);
+      view.setUint16(12, stamp.date, true);
+      view.setUint32(14, crc, true);
+      view.setUint32(18, data.length, true);
+      view.setUint32(22, data.length, true);
+      view.setUint16(26, nameBytes.length, true);
+      view.setUint16(28, 0, true);
+      local.set(nameBytes, 30);
+
+      chunks.push(local, data);
+
+      const header = new Uint8Array(46 + nameBytes.length);
+      const hv = new DataView(header.buffer);
+      hv.setUint32(0, 0x02014b50, true);
+      hv.setUint16(4, 20, true);
+      hv.setUint16(6, 20, true);
+      hv.setUint16(8, 0x0800, true);
+      hv.setUint16(10, 0, true);
+      hv.setUint16(12, stamp.time, true);
+      hv.setUint16(14, stamp.date, true);
+      hv.setUint32(16, crc, true);
+      hv.setUint32(20, data.length, true);
+      hv.setUint32(24, data.length, true);
+      hv.setUint16(28, nameBytes.length, true);
+      hv.setUint32(42, offset, true);
+      header.set(nameBytes, 46);
+      central.push(header);
+
+      offset += local.length + data.length;
+    }
+
+    const centralSize = central.reduce((sum, part) => sum + part.length, 0);
+    const end = new Uint8Array(22);
+    const ev = new DataView(end.buffer);
+    ev.setUint32(0, 0x06054b50, true);
+    ev.setUint16(8, files.length, true);
+    ev.setUint16(10, files.length, true);
+    ev.setUint32(12, centralSize, true);
+    ev.setUint32(16, offset, true);
+
+    const total = offset + centralSize + end.length;
+    const out = new Uint8Array(total);
+    let cursor = 0;
+    for (const part of chunks) {
+      out.set(part, cursor);
+      cursor += part.length;
+    }
+    for (const part of central) {
+      out.set(part, cursor);
+      cursor += part.length;
+    }
+    out.set(end, cursor);
+    return out;
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Markdown rendering
+   * ------------------------------------------------------------------ */
+
+  function ymld(value) {
+    return "'" + String(value ?? "").replace(/\r?\n/g, " ").replace(/'/g, "''") + "'";
+  }
+
+  function frontMatter(data) {
+    const lines = ["---"];
+    for (const [key, value] of Object.entries(data)) {
+      if (value === null || value === undefined || value === "") continue;
+      lines.push(`${key}: ${typeof value === "number" || typeof value === "boolean" ? value : ymld(value)}`);
+    }
+    lines.push("---");
+    return lines.join("\n");
+  }
+
+  function optionsOf(question) {
+    return (question.options || []).map((option) => ({
+      id: String(option.optionId ?? option.id ?? ""),
+      text: String(option.optionName ?? option.text ?? ""),
+    }));
+  }
+
+  function answerLabels(ids, options) {
+    const map = new Map(options.map((option) => [option.id, option.text]));
+    return String(ids || "")
+      .split(",")
+      .map((id) => id.trim())
+      .filter(Boolean)
+      .map((id) => map.get(id) || id);
+  }
+
+  function renderQuestion(question, index) {
+    const options = optionsOf(question);
+    const my = answerLabels(question.stuOptionIds ?? question.my_answer, options);
+    const correctIds = question.correctOptionIds ?? question.correct_answer ?? "";
+    const correct = answerLabels(correctIds, options);
+    const source =
+      question.answer_source ||
+      (correctIds ? (question.fromErrorBook ? "platform" : "derived") : "");
+    const lines = [`### ${index}. ${question.questionName ?? question.stem ?? ""}`, ""];
+    options.forEach((option, position) => lines.push(`${position + 1}. ${option.text}`));
+    if (options.length) lines.push("");
+    lines.push(`- 题型：${String(question.questionType ?? question.qtype ?? "未知").toLowerCase()}`);
+    lines.push(`- 我的作答：${my.length ? my.join("、") : "未作答"}`);
+    if (correct.length) {
+      const tag = source === "platform" ? "平台已知" : "由平台判定推得";
+      lines.push(`- 正确答案（${tag}）：${correct.join("、")}`);
+    } else {
+      lines.push("- 正确答案：未确认");
+    }
+    lines.push(`- 解析：${question.analysis || "平台未提供解析"}`);
+    lines.push("");
+    return lines.join("\n");
+  }
+
+  function renderQuestionBank(chapterName, quizzes) {
+    const lines = [
+      frontMatter({ title: `${chapterName} · 章节题库`, generator: "seentao-helper" }),
+      `# ${chapterName} · 章节题库`,
+      "",
+      "答案只保留可确认来源：平台错题本公布，或平台判定作答正确后据此确定；其余标注未确认。",
+      "",
+    ];
+    for (const quiz of quizzes) {
+      lines.push(`## ${quiz.projectName} · ${quiz.taskName}`, "");
+      lines.push(`- 题数：${quiz.questionNum ?? quiz.questions.length}`);
+      if (quiz.score !== undefined && quiz.score !== null) lines.push(`- 得分：${quiz.score}`);
+      lines.push("");
+      quiz.questions.forEach((question, index) => lines.push(renderQuestion(question, index + 1)));
+    }
+    return lines.join("\n");
+  }
+
+  function renderTeaching(chapterName, projects, attachmentsFor) {
+    const lines = [
+      frontMatter({ title: `${chapterName} · 教学内容`, generator: "seentao-helper" }),
+      `# ${chapterName} · 教学内容`,
+      "",
+    ];
+    projects.forEach((project, pIndex) => {
+      lines.push(`## ${pIndex + 1}. ${project.projectName || project.name || ""}`, "");
+      if (project.projectDesc) lines.push(project.projectDesc.trim(), "");
+      (project.tasks || []).forEach((task, tIndex) => {
+        lines.push(`### ${pIndex + 1}.${tIndex + 1} ${task.name || task.taskName || ""}（${typeLabel(task.taskType)}）`, "");
+        const text = (task.content || task.content_md || "").trim();
+        lines.push(text || "（该任务无平台正文，见附件。）", "");
+        const files = attachmentsFor(task) || [];
+        if (files.length) {
+          lines.push("**附件**", "");
+          files.forEach((file) => lines.push(`- ${file.name}（${file.kind || "文件"}）`));
+          lines.push("");
+        }
+      });
+    });
+    return lines.join("\n");
+  }
+
+  function renderChapterReadme(chapter) {
+    const lines = [
+      frontMatter({ title: chapter.name, generator: "seentao-helper" }),
+      `# ${chapter.name}`,
+      "",
+      "## 目录",
+      "",
+      "- [教学内容.md](教学内容.md)",
+    ];
+    if (chapter.quizzes && chapter.quizzes.length) lines.push("- [章节题库.md](章节题库.md)");
+    lines.push("", "| Project | Task 数 |", "|---|---|");
+    (chapter.projects || []).forEach((project) => {
+      lines.push(`| ${project.projectName || project.name} | ${(project.tasks || []).length} |`);
+    });
+    lines.push("");
+    return lines.join("\n");
+  }
+
+  function renderIndex(courseName, chapters) {
+    const tasks = chapters.reduce(
+      (sum, chapter) =>
+        sum +
+        (chapter.projects || []).reduce((inner, project) => inner + (project.tasks || []).length, 0),
+      0,
+    );
+    const questions = chapters.reduce(
+      (sum, chapter) =>
+        sum + (chapter.quizzes || []).reduce((inner, quiz) => inner + (quiz.questions || []).length, 0),
+      0,
+    );
+    const lines = [
+      frontMatter({ title: `${courseName} · 课程索引`, generator: "seentao-helper" }),
+      `# ${courseName}`,
+      "",
+      `- 章节：${chapters.length}`,
+      `- 任务：${tasks}`,
+      `- 题目：${questions}`,
+      "",
+      "## 章节",
+      "",
+    ];
+    chapters.forEach((chapter, index) => {
+      lines.push(
+        `- [${chapter.name}](${pad2(index + 1)}-${slug(chapter.name)}/README.md)` +
+          (chapter.quizzes && chapter.quizzes.length ? `　[题库](${pad2(index + 1)}-${slug(chapter.name)}/章节题库.md)` : ""),
+      );
+    });
+    lines.push("", "## 说明", "", "- 视频未纳入归档。", "- 附件保持平台原始文件名。", "- 所有链接为相对路径。");
+    return lines.join("\n");
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Identity capture helper
+   * ------------------------------------------------------------------ */
+
+  const IDENTITY_KEYS = [
+    "classId",
+    "userId",
+    "userName",
+    "userToken",
+    "userType",
+    "memberId",
+    "orgType",
+    "orgId",
+    "schoolId",
+    "memberType",
+  ];
+
+  function parseIdentity(body) {
+    if (!body) return null;
+    let params;
+    if (typeof body === "string") params = new URLSearchParams(body);
+    else if (typeof URLSearchParams !== "undefined" && body instanceof URLSearchParams) params = body;
+    else if (typeof body === "object" && typeof body.toString === "function") {
+      const text = body.toString();
+      if (!/classId=/.test(text)) return null;
+      params = new URLSearchParams(text);
+    } else return null;
+    const found = {};
+    for (const key of IDENTITY_KEYS) {
+      const value = params.get(key);
+      if (value) found[key] = value;
+    }
+    return found.userToken && found.classId ? found : null;
+  }
+
+  function parseIdentityFromUrl(url) {
+    if (!url || typeof url !== "string") return null;
+    const query = url.split("?")[1];
+    if (!query) return null;
+    return parseIdentity(query);
+  }
+
+  return {
+    safeName,
+    slug,
+    pad2,
+    typeLabel,
+    crc32,
+    makeZip,
+    utf8,
+    frontMatter,
+    renderQuestion,
+    renderQuestionBank,
+    renderTeaching,
+    renderChapterReadme,
+    renderIndex,
+    parseIdentity,
+    parseIdentityFromUrl,
+    IDENTITY_KEYS,
+  };
+});
+
+
+/*
+ * Seentao Helper — application layer (DOM, network, GM APIs).
+ *
+ * Loaded after lib.js by scripts/build.mjs. Everything here runs only on
+ * https://edu.seentao.com/runner_web/* and only after the user opens the panel.
+ */
+(function () {
+  "use strict";
+
+  const L = globalThis.SeentaoLib;
+  if (!L) return;
+
+  const VERSION = "0.1.0";
+  const PANEL_ID = "seentao-helper-panel";
+  const FAB_ID = "seentao-helper-fab";
+  const SETTINGS_KEY = "seentao-helper-settings";
+  const IDENTITY_KEY = "seentao-helper-identity";
+
+  const DEFAULT_SETTINGS = {
+    open: false,
+    concurrency: 2,
+    includeVideos: false,
+    includeInlineImages: true,
+    onlyLearned: false,
+  };
+
+  const state = {
+    settings: loadSettings(),
+    identity: loadIdentity(),
+    catalog: null,
+    busy: false,
+    cancelled: false,
+    log: [],
+    progress: { done: 0, total: 0, label: "" },
+  };
+
+  /* ------------------------------------------------------------------ *
+   * Settings & identity
+   * ------------------------------------------------------------------ */
+  function loadSettings() {
+    try {
+      const stored = typeof GM_getValue === "function" ? GM_getValue(SETTINGS_KEY, null) : null;
+      const raw = stored || localStorage.getItem(SETTINGS_KEY);
+      return { ...DEFAULT_SETTINGS, ...(raw ? JSON.parse(raw) : {}) };
+    } catch (error) {
+      return { ...DEFAULT_SETTINGS };
+    }
+  }
+
+  function saveSettings() {
+    const raw = JSON.stringify(state.settings);
+    try {
+      if (typeof GM_setValue === "function") GM_setValue(SETTINGS_KEY, raw);
+      else localStorage.setItem(SETTINGS_KEY, raw);
+    } catch (error) {
+      /* storage unavailable: settings stay in memory */
+    }
+  }
+
+  function loadIdentity() {
+    try {
+      const raw = sessionStorage.getItem(IDENTITY_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function rememberIdentity(identity) {
+    state.identity = identity;
+    try {
+      sessionStorage.setItem(IDENTITY_KEY, JSON.stringify(identity));
+    } catch (error) {
+      /* ignore */
+    }
+  }
+
+  /* Capture identity from the app's own requests. Runs before the SPA boots. */
+  function debugHit(pageWindow, identity) {
+    try {
+      const box = pageWindow.__seentaoHelperDebug || { hits: 0, lastKeys: [] };
+      box.hits += 1;
+      box.lastKeys = Object.keys(identity || {});
+      pageWindow.__seentaoHelperDebug = box;
+    } catch (error) {
+      /* ignore */
+    }
+  }
+
+  const PAGE_HOOK = `
+(function () {
+  if (window.__seentaoHelperHookInstalled) return;
+  window.__seentaoHelperHookInstalled = true;
+  var KEYS = ["classId","userId","userName","userToken","userType","memberId","orgType","orgId","schoolId","memberType"];
+  function grab(body) {
+    try {
+      window.__seentaoGrab = window.__seentaoGrab || { calls: 0, withToken: 0, type: "" };
+      window.__seentaoGrab.calls += 1;
+      window.__seentaoGrab.type = body ? body.constructor && body.constructor.name : "none";
+      if (!body) return null;
+      var text = typeof body === "string" ? body : (body instanceof URLSearchParams ? body.toString() : null);
+      if (!text || text.indexOf("userToken=") === -1) return null;
+      var p = new URLSearchParams(text), out = {};
+      for (var i = 0; i < KEYS.length; i++) { var v = p.get(KEYS[i]); if (v) out[KEYS[i]] = v; }
+      if (out.userToken && out.classId) { window.__seentaoGrab.withToken += 1; window.__seentaoIdentity = out; return out; }
+    } catch (e) {}
+    return null;
+  }
+  var of = window.fetch;
+  if (of) {
+    window.fetch = function (input, init) {
+      try { grab(init && init.body); } catch (e) {}
+      try { if (typeof input === "string" && input.indexOf("userToken=") !== -1) grab(input.split("?")[1]); } catch (e) {}
+      return of.apply(this, arguments);
+    };
+  }
+  var os = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.send = function (body) {
+    try { grab(body); } catch (e) {}
+    return os.apply(this, arguments);
+  };
+})();
+`;
+
+  function injectPageHook() {
+    try {
+      if (document.documentElement.querySelector("script[data-seentao-helper]")) return;
+      const script = document.createElement("script");
+      script.dataset.seentaoHelper = "1";
+      script.textContent = PAGE_HOOK;
+      (document.head || document.documentElement).appendChild(script);
+      script.remove();
+    } catch (error) {
+      /* CSP or sandbox restrictions: direct patch below still applies */
+    }
+  }
+
+  /* The SPA keeps the base identity in localStorage["qs"]; classId only appears
+     in request bodies once a class context is open. Merge every source we have. */
+  function readQsIdentity() {
+    try {
+      const raw = localStorage.getItem("qs");
+      if (!raw) return null;
+      const data = JSON.parse(raw);
+      if (!data.userToken) return null;
+      return {
+        userId: data.userId,
+        userName: data.userName,
+        userToken: data.userToken,
+        memberId: data.memberId,
+        schoolId: data.schoolId,
+        orgId: data.orgId,
+        memberType: data.memberType,
+        userType: "PLATFORM",
+        orgType: "SCHOOL",
+      };
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function readClassId() {
+    try {
+      const override = localStorage.getItem("seentao-helper.classId");
+      if (override) return override.trim();
+    } catch (error) {
+      /* ignore */
+    }
+    if (state.identity && state.identity.classId) return state.identity.classId;
+    try {
+      const pageWindow = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
+      const live = pageWindow.__seentaoIdentity;
+      if (live && live.classId) return live.classId;
+    } catch (error) {
+      /* ignore */
+    }
+    return "";
+  }
+
+  function liveIdentity() {
+    const base = readQsIdentity() || {};
+    let captured = {};
+    try {
+      const pageWindow = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
+      captured = pageWindow.__seentaoIdentity || {};
+    } catch (error) {
+      captured = {};
+    }
+    const merged = { ...base, ...(state.identity || {}), ...captured };
+    const classId = readClassId();
+    if (classId) merged.classId = classId;
+    if (merged.userToken) rememberIdentity(merged);
+    return merged.userToken ? merged : null;
+  }
+
+  function installIdentityHook() {
+    const pageWindow = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
+    const originalFetch = pageWindow.fetch;
+    if (originalFetch && !originalFetch.__seentaoHelper) {
+      const patched = function (input, init) {
+        try {
+          const body = init && init.body;
+          let identity = L.parseIdentity(body);
+          if (!identity && typeof input === "string") identity = L.parseIdentityFromUrl(input);
+          if (identity) { debugHit(pageWindow, identity); rememberIdentity(identity); }
+        } catch (error) {
+          /* ignore */
+        }
+        return originalFetch.apply(this, arguments);
+      };
+      patched.__seentaoHelper = true;
+      pageWindow.fetch = patched;
+    }
+
+    const originalSend = pageWindow.XMLHttpRequest.prototype.send;
+    if (originalSend && !originalSend.__seentaoHelper) {
+      const patchedSend = function (body) {
+        try {
+          let identity = L.parseIdentity(body);
+          if (!identity) identity = L.parseIdentityFromUrl(this.responseURL || "");
+          if (identity) { debugHit(pageWindow, identity); rememberIdentity(identity); }
+        } catch (error) {
+          /* ignore */
+        }
+        return originalSend.apply(this, arguments);
+      };
+      patchedSend.__seentaoHelper = true;
+      pageWindow.XMLHttpRequest.prototype.send = patchedSend;
+    }
+  }
+
+  /* ------------------------------------------------------------------ *
+   * API
+   * ------------------------------------------------------------------ */
+  function mergedBody(extra) {
+    return { ...(liveIdentity() || {}), ...(extra || {}) };
+  }
+
+  async function apiPost(path, payload) {
+    if (!liveIdentity()) throw new Error("尚未捕获登录参数，请先在本站正常打开任意课程页面。");
+    const body = new URLSearchParams();
+    for (const [key, value] of Object.entries(mergedBody(payload))) {
+      if (value === undefined || value === null) continue;
+      body.append(key, String(value));
+    }
+    const response = await fetch(path, {
+      method: "POST",
+      credentials: "include",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+        Accept: "application/json, text/plain, */*",
+      },
+      body: body.toString(),
+    });
+    const data = await response.json();
+    if (String(data.code) !== "200") throw new Error(data.msg || `接口返回 ${data.code}`);
+    return data;
+  }
+
+  async function apiGet(path, params) {
+    if (!liveIdentity()) throw new Error("尚未捕获登录参数，请先在本站正常打开任意课程页面。");
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(mergedBody(params))) {
+      if (value === undefined || value === null) continue;
+      query.append(key, String(value));
+    }
+    const response = await fetch(`${path}?${query.toString()}`, { credentials: "include" });
+    const data = await response.json();
+    if (String(data.code) !== "200") throw new Error(data.msg || `接口返回 ${data.code}`);
+    return data;
+  }
+
+  function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Catalog
+   * ------------------------------------------------------------------ */
+  function decodeMaybeBase64(text) {
+    if (typeof text !== "string" || text.length < 24) return "";
+    if (!/^[A-Za-z0-9+/=_\-\s]+$/.test(text)) return "";
+    try {
+      const normalized = text.replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/");
+      const decoded = decodeURIComponent(
+        Array.from(atob(normalized))
+          .map((char) => "%" + char.charCodeAt(0).toString(16).padStart(2, "0"))
+          .join(""),
+      );
+      return /[\u4e00-\u9fa5A-Za-z]/.test(decoded) ? decoded : "";
+    } catch (error) {
+      return "";
+    }
+  }
+
+  function taskContent(extend) {
+    if (!extend || typeof extend !== "object") return "";
+    const candidates = [];
+    const walk = (node, path) => {
+      if (typeof node === "string") {
+        const decoded = decodeMaybeBase64(node);
+        if (decoded && decoded.length > 40) candidates.push(decoded);
+        return;
+      }
+      if (Array.isArray(node)) return node.forEach((item, index) => walk(item, `${path}[${index}]`));
+      if (node && typeof node === "object") {
+        for (const [key, value] of Object.entries(node)) walk(value, path ? `${path}.${key}` : key);
+      }
+    };
+    walk(extend, "");
+    candidates.sort((a, b) => b.length - a.length);
+    return candidates[0] || "";
+  }
+
+  function attachmentOf(extend, task) {
+    if (!extend || typeof extend !== "object") return null;
+    if (!extend.downloadUrl) return null;
+    const suffix = String(extend.suffixName || extend.downloadUrl.split("?")[0].split(".").pop() || "").toLowerCase();
+    const kindMap = {
+      pdf: "pdf",
+      ppt: "ppt",
+      pptx: "ppt",
+      doc: "doc",
+      docx: "doc",
+      png: "image",
+      jpg: "image",
+      jpeg: "image",
+      gif: "image",
+      webp: "image",
+      mp4: "video",
+      mov: "video",
+      webm: "video",
+    };
+    return {
+      name: extend.attachmentName || `${task.name}.${suffix}`,
+      url: extend.downloadUrl,
+      size: extend.attachmentSize || 0,
+      kind: kindMap[suffix] || (task.taskType === 1 ? "video" : "other"),
+    };
+  }
+
+  async function loadCatalog(onStep) {
+    const step = onStep || (() => {});
+    if (!liveIdentity() || !liveIdentity().classId) {
+      throw new Error(
+        "缺少班级上下文（classId）：请先在课程中打开任意项目/任务页面再读取，或在 localStorage 设置 seentao-helper.classId。",
+      );
+    }
+    step("读取课程信息…");
+    const course = await apiPost("/api/runner/class/teach/class/course/get", { id: liveIdentity().classId });
+    const courseVersionId = course.data.courseVersionId || liveIdentity().classId;
+    step("读取章节与项目…");
+    const structure = await apiPost("/api/runner/class/teach/class/stu/project/list", { courseVersionId });
+    const chapters = [];
+
+    for (const [chapterIndex, chapter] of (structure.data || []).entries()) {
+      const chapterOut = { name: chapter.name, projects: [], quizzes: [] };
+      for (const [projectIndex, project] of (chapter.projectList || []).entries()) {
+        step(`读取项目 ${chapterIndex + 1}/${structure.data.length} · ${project.projectName}`);
+        const projectVersionId = project.id;
+        const details = await apiPost("/api/runner/project/details", { projectVersionId });
+        const subitems = (details.data && details.data.subitemList) || [];
+        const projectOut = {
+          projectName: project.projectName,
+          projectDesc: (details.data && details.data.project && details.data.project.projectDesc) || project.projectDesc || "",
+          projectVersionId,
+          tasks: [],
+        };
+        for (const subitem of subitems) {
+          for (const task of subitem.child || []) {
+            const taskOut = {
+              taskId: String(task.id),
+              name: task.name,
+              taskType: task.taskType,
+              taskTypeName: task.taskTypeName,
+              learnState: task.learnState,
+              content: "",
+              attachment: null,
+            };
+            try {
+              const detail = await apiPost("/api/runner/tc/project/project/task/get", {
+                projectVersionId,
+                taskId: taskOut.taskId,
+              });
+              const data = (detail.data || {}) || {};
+              const extend = data.extendInfo || {};
+              taskOut.content = taskContent(extend);
+              taskOut.attachment = attachmentOf(extend, taskOut);
+            } catch (error) {
+              taskOut.error = String(error.message || error);
+            }
+            if (task.taskType === 5) {
+              try {
+                const quiz = await apiGet("/api/runner/classstudy/student/testDetail/get", {
+                  projectVersionId,
+                  taskId: taskOut.taskId,
+                  testId: taskOut.taskId,
+                });
+                const quizData = quiz.data || {};
+                const errorBook = await apiGet("/api/runner/classstudy/student/errorbook/list", {
+                  projectVersionId,
+                  taskId: taskOut.taskId,
+                  testId: taskOut.taskId,
+                }).catch(() => ({ data: {} }));
+                const errorMap = new Map(
+                  ((errorBook.data && errorBook.data.errorQuestions) || []).map((item) => [String(item.questionId), item]),
+                );
+                chapterOut.quizzes.push({
+                  projectName: projectOut.projectName,
+                  taskName: taskOut.name,
+                  taskId: taskOut.taskId,
+                  questionNum: quizData.questionNum,
+                  score: quizData.score,
+                  isUnlock: quizData.isUnLock,
+                  questions: (quizData.questionOptions || []).map((question) => {
+                    const error = errorMap.get(String(question.questionId));
+                    return {
+                      ...question,
+                      correctOptionIds: error ? error.correctOptionIds : "",
+                      fromErrorBook: Boolean(error),
+                      answer_source: error
+                        ? "platform"
+                        : question.isCorrect === 1 && question.stuOptionIds
+                          ? "derived"
+                          : "",
+                    };
+                  }),
+                });
+              } catch (error) {
+                taskOut.error = `测验读取失败：${error.message || error}`;
+              }
+            }
+            projectOut.tasks.push(taskOut);
+            await sleep(120);
+          }
+        }
+        chapterOut.projects.push(projectOut);
+        await sleep(200);
+      }
+      chapters.push(chapterOut);
+    }
+
+    return {
+      courseName: course.data.courseName || "课程",
+      courseVersionId,
+      chapters,
+    };
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Download helpers
+   * ------------------------------------------------------------------ */
+  function fetchBytes(url, onProgress) {
+    return new Promise((resolve, reject) => {
+      const request = {
+        method: "GET",
+        url,
+        responseType: "arraybuffer",
+        timeout: 120000,
+        onload: (response) => {
+          if (response.status >= 200 && response.status < 300) resolve(new Uint8Array(response.response));
+          else reject(new Error(`HTTP ${response.status}`));
+        },
+        onerror: () => reject(new Error("网络错误")),
+        ontimeout: () => reject(new Error("超时")),
+      };
+      if (typeof GM_xmlhttpRequest === "function") GM_xmlhttpRequest(request);
+      else {
+        fetch(url, { credentials: "omit" })
+          .then((response) => response.arrayBuffer())
+          .then((buffer) => resolve(new Uint8Array(buffer)))
+          .catch(reject);
+      }
+      if (onProgress) request.onprogress = onProgress;
+    });
+  }
+
+  async function withRetry(fn, attempts = 2) {
+    let lastError;
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      try {
+        return await fn();
+      } catch (error) {
+        lastError = error;
+        await sleep(600 * (attempt + 1));
+      }
+    }
+    throw lastError;
+  }
+
+  function saveBlob(bytes, filename, mime) {
+    const blob = new Blob([bytes], { type: mime || "application/octet-stream" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Package builder
+   * ------------------------------------------------------------------ */
+  function collectDownloads(catalog) {
+    const items = [];
+    catalog.chapters.forEach((chapter, chapterIndex) => {
+      chapter.projects.forEach((project, projectIndex) => {
+        project.tasks.forEach((task, taskIndex) => {
+          if (!task.attachment) return;
+          if (task.attachment.kind === "video" && !state.settings.includeVideos) return;
+          if (state.settings.onlyLearned && task.learnState !== "HAVE_LEARNED") return;
+          items.push({
+            chapter,
+            chapterIndex,
+            project,
+            projectIndex,
+            task,
+            taskIndex,
+            attachment: task.attachment,
+          });
+        });
+      });
+    });
+    return items;
+  }
+
+  function packagePath(item, chapterDir) {
+    const folder =
+      item.attachment.kind === "pdf"
+        ? "PDF"
+        : item.attachment.kind === "ppt"
+          ? "PPT"
+          : item.attachment.kind === "image"
+            ? "图片"
+            : "其他附件";
+    const prefix = `${item.projectIndex + 1}.${item.taskIndex + 1}-`;
+    return {
+      folder,
+      name: L.safeName(prefix + item.attachment.name),
+      path: `${chapterDir}/${folder}/${L.safeName(prefix + item.attachment.name)}`,
+    };
+  }
+
+  function buildMarkdownFiles(catalog) {
+    const files = [];
+    const chaptersMeta = catalog.chapters.map((chapter, index) => ({
+      ...chapter,
+      dir: `${L.pad2(index + 1)}-${L.slug(chapter.name)}`,
+    }));
+    files.push({ path: "00-课程总索引.md", text: L.renderIndex(catalog.courseName, chaptersMeta) });
+    for (const chapter of chaptersMeta) {
+      files.push({
+        path: `${chapter.dir}/README.md`,
+        text: L.renderChapterReadme(chapter),
+      });
+      files.push({
+        path: `${chapter.dir}/教学内容.md`,
+        text: L.renderTeaching(chapter.name, chapter.projects, (task) =>
+          task.attachment && task.attachment.kind !== "video" ? [task.attachment] : [],
+        ),
+      });
+      if (chapter.quizzes.length) {
+        files.push({
+          path: `${chapter.dir}/章节题库.md`,
+          text: L.renderQuestionBank(chapter.name, chapter.quizzes),
+        });
+      }
+    }
+    return { files, chaptersMeta };
+  }
+
+  async function buildPackage(markdownOnly) {
+    if (!state.catalog) {
+      log("先读取课程结构…");
+      state.catalog = await loadCatalog(log);
+    }
+    const catalog = state.catalog;
+    const { files, chaptersMeta } = buildMarkdownFiles(catalog);
+    const zipFiles = files.map((file) => ({ path: `${L.safeName(catalog.courseName)}/${file.path}`, data: L.utf8(file.text) }));
+
+    if (!markdownOnly) {
+      const items = collectDownloads(catalog);
+      if (!items.length) {
+        throw new Error("没有可下载的附件；检查设置或先在页面打开课程。");
+      }
+      state.cancelled = false;
+      state.busy = true;
+      state.progress = { done: 0, total: items.length, label: "下载附件" };
+      renderPanel();
+      const failed = [];
+      let cursor = 0;
+      const worker = async () => {
+        while (cursor < items.length && !state.cancelled) {
+          const item = items[cursor];
+          cursor += 1;
+          const chapter = chaptersMeta[item.chapterIndex];
+          const target = packagePath(item, chapter.dir);
+          try {
+            const bytes = await withRetry(() => fetchBytes(item.attachment.url));
+            zipFiles.push({ path: `${L.safeName(catalog.courseName)}/${target.path}`, data: bytes });
+            state.progress.done += 1;
+            log(`✓ ${target.name}`);
+          } catch (error) {
+            failed.push({ name: target.name, error: String(error.message || error) });
+            log(`✗ ${target.name}：${error.message || error}`);
+          }
+          renderPanel();
+        }
+      };
+      const workers = Array.from(
+        { length: Math.max(1, Math.min(4, Number(state.settings.concurrency) || 2)) },
+        () => worker(),
+      );
+      await Promise.all(workers);
+      state.busy = false;
+      if (state.cancelled) log("已取消，保留已完成的文件。");
+      if (failed.length) log(`完成 ${state.progress.done}/${items.length}，失败 ${failed.length} 个。`);
+      else log(`完成 ${state.progress.done}/${items.length}。`);
+    }
+
+    const zip = L.makeZip(zipFiles);
+    const stamp = new Date().toISOString().slice(0, 10);
+    saveBlob(zip, `${L.safeName(catalog.courseName)}-${stamp}.zip`, "application/zip");
+    log(`已生成 ZIP：${zipFiles.length} 个文件，${(zip.length / 1048576).toFixed(1)} MB`);
+    renderPanel();
+  }
+
+  /* ------------------------------------------------------------------ *
+   * UI
+   * ------------------------------------------------------------------ */
+  function log(message) {
+    const line = `${new Date().toLocaleTimeString()} ${message}`;
+    state.log.push(line);
+    if (state.log.length > 80) state.log.shift();
+    const box = document.getElementById("sh-log");
+    if (box) {
+      box.textContent = state.log.join("\n");
+      box.scrollTop = box.scrollHeight;
+    }
+  }
+
+  function el(tag, attrs, children) {
+    const node = document.createElement(tag);
+    Object.assign(node, attrs || {});
+    (children || []).forEach((child) => node.append(child));
+    return node;
+  }
+
+  const css = `
+  #${FAB_ID}{position:fixed;right:18px;bottom:96px;z-index:2147483000;width:42px;height:42px;border-radius:50%;
+    background:#1f6feb;color:#fff;border:none;font-size:15px;font-weight:600;cursor:pointer;
+    box-shadow:0 4px 14px rgba(0,0,0,.25);font-family:system-ui,sans-serif}
+  #${PANEL_ID}{position:fixed;right:18px;bottom:148px;z-index:2147483001;width:380px;max-height:70vh;display:none;
+    flex-direction:column;background:#fff;color:#111;border:1px solid #d0d7de;border-radius:12px;
+    box-shadow:0 12px 40px rgba(0,0,0,.22);font:13px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
+  #${PANEL_ID}.open{display:flex}
+  #${PANEL_ID} header{display:flex;align-items:center;justify-content:space-between;padding:10px 12px;
+    background:#1f6feb;color:#fff;font-weight:600}
+  #${PANEL_ID} header button{background:transparent;border:none;color:#fff;font-size:16px;cursor:pointer}
+  #${PANEL_ID} .tabs{display:flex;gap:6px;padding:8px 10px;border-bottom:1px solid #e6e8eb}
+  #${PANEL_ID} .tabs button{flex:1;padding:6px;border:1px solid #d0d7de;border-radius:8px;background:#f6f8fa;cursor:pointer}
+  #${PANEL_ID} .tabs button.active{background:#1f6feb;color:#fff;border-color:#1f6feb}
+  #${PANEL_ID} .body{padding:10px 12px;overflow:auto}
+  #${PANEL_ID} .row{display:flex;gap:8px;align-items:center;margin:6px 0}
+  #${PANEL_ID} .grow{flex:1}
+  #${PANEL_ID} button.act{padding:6px 10px;border-radius:8px;border:1px solid #d0d7de;background:#f6f8fa;cursor:pointer}
+  #${PANEL_ID} button.act.primary{background:#1f6feb;border-color:#1f6feb;color:#fff}
+  #${PANEL_ID} button.act:disabled{opacity:.5;cursor:not-allowed}
+  #${PANEL_ID} .tree{max-height:220px;overflow:auto;border:1px solid #e6e8eb;border-radius:8px;padding:6px 8px}
+  #${PANEL_ID} .tree h4{margin:6px 0 2px;font-size:12px;color:#57606a}
+  #${PANEL_ID} .tree li{list-style:none;margin:2px 0}
+  #${PANEL_ID} .badge{display:inline-block;padding:0 6px;border-radius:999px;background:#eef2f7;color:#57606a;font-size:11px}
+  #${PANEL_ID} pre#sh-log{white-space:pre-wrap;margin:8px 0 0;max-height:150px;overflow:auto;background:#0d1117;
+    color:#c9d1d9;border-radius:8px;padding:8px;font:11px/1.45 ui-monospace,monospace}
+  #${PANEL_ID} .bar{height:6px;background:#e6e8eb;border-radius:999px;overflow:hidden}
+  #${PANEL_ID} .bar>i{display:block;height:100%;background:#1f6feb;width:0}
+  #${PANEL_ID} label{display:flex;gap:8px;align-items:center;margin:6px 0}
+  `;
+
+  function styleOnce() {
+    if (document.getElementById("seentao-helper-style")) return;
+    const tag = document.createElement("style");
+    tag.id = "seentao-helper-style";
+    tag.textContent = css;
+    document.head.append(tag);
+  }
+
+  let activeTab = "tree";
+
+  function renderPanel() {
+    const panel = document.getElementById(PANEL_ID);
+    if (!panel) return;
+    panel.innerHTML = "";
+
+    const header = el("header", {}, [
+      el("span", { textContent: `Seentao Helper ${VERSION}` }),
+      el("button", { textContent: "×", title: "关闭", onclick: () => togglePanel(false) }),
+    ]);
+
+    const tabs = el("div", { className: "tabs" });
+    [
+      ["tree", "目录"],
+      ["export", "导出"],
+      ["settings", "设置"],
+    ].forEach(([key, label]) => {
+      const button = el("button", { textContent: label, className: activeTab === key ? "active" : "" });
+      button.onclick = () => {
+        activeTab = key;
+        renderPanel();
+      };
+      tabs.append(button);
+    });
+
+    const body = el("div", { className: "body" });
+    if (activeTab === "tree") body.append(renderTree());
+    if (activeTab === "export") body.append(renderExport());
+    if (activeTab === "settings") body.append(renderSettings());
+
+    panel.append(header, tabs, body);
+  }
+
+  function renderTree() {
+    const wrap = el("div");
+    wrap.append(
+      el("div", { className: "row" }, [
+        el("button", {
+          className: "act",
+          textContent: state.catalog ? "重新读取" : "读取课程结构",
+          onclick: async (event) => {
+            event.target.disabled = true;
+            try {
+              state.catalog = await loadCatalog(log);
+              log(`已读取：${state.catalog.chapters.length} 章`);
+            } catch (error) {
+              log(`读取失败：${error.message || error}`);
+            }
+            renderPanel();
+          },
+        }),
+        el("span", {
+          className: "badge",
+          textContent: liveIdentity()
+            ? liveIdentity().classId
+              ? "已识别课程上下文"
+              : "已识别登录，但缺少班级上下文"
+            : "未识别登录参数",
+        }),
+      ]),
+    );
+
+    if (!state.catalog) {
+      wrap.append(el("p", { textContent: "点击上方按钮读取当前账号的课程结构（只读）。" }));
+      return wrap;
+    }
+
+    const tree = el("div", { className: "tree" });
+    state.catalog.chapters.forEach((chapter, chapterIndex) => {
+      tree.append(el("h4", { textContent: `${chapterIndex + 1}. ${chapter.name}` }));
+      const list = el("ul");
+      chapter.projects.forEach((project) => {
+        list.append(
+          el("li", {}, [
+            el("strong", { textContent: project.projectName }),
+            el("span", { className: "badge", textContent: `${project.tasks.length} 任务` }),
+          ]),
+        );
+        const sub = el("ul");
+        project.tasks.forEach((task) => {
+          sub.append(
+            el("li", {}, [
+              document.createTextNode(`${task.name} `),
+              el("span", { className: "badge", textContent: L.typeLabel(task.taskType) }),
+            ]),
+          );
+        });
+        list.append(sub);
+      });
+      tree.append(list);
+    });
+    wrap.append(tree);
+    return wrap;
+  }
+
+  function renderExport() {
+    const wrap = el("div");
+    const progress = el("div", {}, [
+      el("div", { className: "row" }, [
+        el("span", { className: "grow", textContent: state.progress.label || "空闲" }),
+        el("span", { textContent: `${state.progress.done}/${state.progress.total}` }),
+      ]),
+      el("div", { className: "bar" }, [
+        el("i", {
+          style: `width:${state.progress.total ? (100 * state.progress.done) / state.progress.total : 0}%`,
+        }),
+      ]),
+    ]);
+
+    const buttons = el("div", { className: "row" }, [
+      el("button", {
+        className: "act primary",
+        textContent: "导出课程 ZIP",
+        disabled: state.busy,
+        onclick: async (event) => {
+          event.target.disabled = true;
+          try {
+            await buildPackage(false);
+          } catch (error) {
+            log(`导出失败：${error.message || error}`);
+          }
+          state.busy = false;
+          renderPanel();
+        },
+      }),
+      el("button", {
+        className: "act",
+        textContent: "仅 Markdown",
+        disabled: state.busy,
+        onclick: async (event) => {
+          event.target.disabled = true;
+          try {
+            await buildPackage(true);
+          } catch (error) {
+            log(`导出失败：${error.message || error}`);
+          }
+          state.busy = false;
+          renderPanel();
+        },
+      }),
+      el("button", {
+        className: "act",
+        textContent: "取消",
+        disabled: !state.busy,
+        onclick: () => {
+          state.cancelled = true;
+          log("正在取消…");
+        },
+      }),
+    ]);
+
+    wrap.append(
+      el("p", {
+        textContent: "导出内容：章节 Markdown、题库、PDF/PPT/图片附件。视频默认不包含。",
+      }),
+      buttons,
+      progress,
+    );
+    const logBox = el("pre", { id: "sh-log", textContent: state.log.join("\n") });
+    wrap.append(logBox);
+    return wrap;
+  }
+
+  function renderSettings() {
+    const wrap = el("div");
+    const number = el("input", { type: "number", min: "1", max: "4", value: state.settings.concurrency });
+    number.onchange = () => {
+      state.settings.concurrency = Math.max(1, Math.min(4, Number(number.value) || 2));
+      saveSettings();
+    };
+    const videos = el("input", { type: "checkbox", checked: state.settings.includeVideos });
+    videos.onchange = () => {
+      state.settings.includeVideos = videos.checked;
+      saveSettings();
+    };
+    const learned = el("input", { type: "checkbox", checked: state.settings.onlyLearned });
+    learned.onchange = () => {
+      state.settings.onlyLearned = learned.checked;
+      saveSettings();
+    };
+    wrap.append(
+      el("label", {}, [document.createTextNode("并发下载数"), number]),
+      el("label", {}, [videos, document.createTextNode("包含视频（体积大，默认关闭）")]),
+      el("label", {}, [learned, document.createTextNode("仅导出已完成任务")]),
+      el("p", { textContent: "设置保存在浏览器本地，不上传。" }),
+    );
+    return wrap;
+  }
+
+  function togglePanel(force) {
+    const panel = document.getElementById(PANEL_ID);
+    if (!panel) return;
+    const open = typeof force === "boolean" ? force : !panel.classList.contains("open");
+    panel.classList.toggle("open", open);
+    state.settings.open = open;
+    saveSettings();
+    if (open) renderPanel();
+  }
+
+  function mount() {
+    styleOnce();
+    if (!document.getElementById(FAB_ID)) {
+      const fab = el("button", { id: FAB_ID, textContent: "S", title: "Seentao Helper" });
+      fab.onclick = () => togglePanel();
+      document.body.append(fab);
+    }
+    if (!document.getElementById(PANEL_ID)) {
+      const panel = el("div", { id: PANEL_ID });
+      document.body.append(panel);
+      renderPanel();
+      if (state.settings.open) panel.classList.add("open");
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  installIdentityHook();
+  injectPageHook();
+
+  function boot() {
+    if (!/\/runner_web\//.test(location.pathname)) return;
+    mount();
+    const timer = setInterval(() => {
+      if (!document.getElementById(PANEL_ID)) mount();
+      else clearInterval(timer);
+    }, 2000);
+  }
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+  else boot();
+
+  globalThis.SeentaoHelper = {
+    version: VERSION,
+    get identity() {
+      return state.identity;
+    },
+    get catalog() {
+      return state.catalog;
+    },
+    open: () => togglePanel(true),
+    refresh: async () => {
+      state.catalog = await loadCatalog(log);
+      return state.catalog;
+    },
+  };
+})();
