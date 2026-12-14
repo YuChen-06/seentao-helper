@@ -44,7 +44,7 @@
 ## 隐私说明
 
 - 脚本在浏览器本地运行，不上传课程资料，不收集账号凭证，不含广告或遥测。
-- 登录 token 只从页面自身 `localStorage.qs` 读取使用，不复制到其它位置；仅在 `sessionStorage` 缓存 `classId` 等非敏感字段。
+- 登录 token 只从页面自身 `localStorage.qs` 读取使用，不复制到其它位置；仅在 `sessionStorage` 缓存 `classId`、`userId`、`userName` 等身份字段，关闭标签页即失效。
 - 网络请求只发往 `@connect` 列出的平台与对象存储域名。
 - 仅用于管理本人有权访问的课程资源。
 

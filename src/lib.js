@@ -341,6 +341,12 @@
     return value;
   }
 
+  function shouldSeek(enabled, taskId, lastTaskId, saved, duration) {
+    if (!enabled) return null;
+    if (!taskId || taskId === lastTaskId) return null;
+    return resumeSeconds(saved, duration);
+  }
+
   function filterTasks(tasks, filters) {
     return (tasks || []).filter((task) => {
       const type = (filters && filters.type) || "all";
@@ -416,6 +422,7 @@
     fmtTime,
     nextVideoTask,
     resumeSeconds,
+    shouldSeek,
     filterTasks,
     IDENTITY_KEYS,
   };

@@ -304,27 +304,31 @@
     video.addEventListener("loadedmetadata", () => {
       const taskId = currentTaskId();
       const saved = state.video.positions[taskId];
-      const resumeAt = state.video.resume ? L.resumeSeconds(saved, video.duration) : null;
+      const resumeAt = state.video.enabled && state.video.resume ? L.resumeSeconds(saved, video.duration) : null;
       if (resumeAt !== null) {
         video.currentTime = resumeAt;
         log(`已恢复播放位置 ${fmtTime(resumeAt)}`);
       }
+      if (taskId) attachVideo._task = taskId;
       state.video.current = { taskId, duration: video.duration };
       renderPanel();
     });
-    video.addEventListener("timeupdate", () => {
-      const taskId = currentTaskId();
+    const persist = () => {
+      if (!state.video.enabled) return;
+      const taskId = attachVideo._task || currentTaskId();
       if (!taskId || !Number.isFinite(video.currentTime) || video.currentTime < 3) return;
+      const previous = state.video.positions[taskId] || 0;
+      if (video.currentTime + 2 < previous && previous < video.duration - 3) return;
       const now = Date.now();
       if (now - (attachVideo._lastSave || 0) < 5000) return;
       attachVideo._lastSave = now;
       state.video.positions[taskId] = Math.floor(video.currentTime);
       savePositions();
-    });
+    };
+    video.addEventListener("timeupdate", persist);
+    video.addEventListener("pause", persist);
     video.addEventListener("ended", () => {
       const taskId = currentTaskId();
-      if (taskId) delete state.video.positions[taskId];
-      savePositions();
       if (!state.video.enabled || !state.video.autoNext) return;
       const queue = state.video.queue.length ? state.video.queue : videoTasks();
       const next = L.nextVideoTask(queue, taskId);
@@ -333,7 +337,10 @@
         return;
       }
       log(`切换到下一个视频：${next.name}`);
-      navigateToTask(next);
+      if (navigateToTask(next) && taskId) {
+        delete state.video.positions[taskId];
+        savePositions();
+      }
     });
     video.addEventListener("pause", () => renderPanel());
     video.addEventListener("play", () => renderPanel());
@@ -350,14 +357,13 @@
 
     // The platform swaps the <video> source or reuses the element when the user
     // opens another task; re-apply the saved position when the task id changes.
-    setInterval(() => {
+    attachVideo._timer = setInterval(() => {
+      if (!state.video.enabled) return;
       const video = pageVideo();
       if (!video) return;
       const taskId = currentTaskId();
-      if (!taskId || taskId === attachVideo._taskForResume) return;
+      const resumeAt = L.shouldSeek(state.video.enabled, taskId, attachVideo._taskForResume, state.video.positions[taskId], video.duration);
       attachVideo._taskForResume = taskId;
-      const saved = state.video.positions[taskId];
-      const resumeAt = state.video.resume ? L.resumeSeconds(saved, video.duration) : null;
       if (resumeAt !== null) {
         video.currentTime = resumeAt;
         log(`已恢复「${taskId}」的播放位置 ${fmtTime(resumeAt)}`);
@@ -372,18 +378,31 @@
   }
 
   function navigateToTask(task) {
-    const nodes = [...document.querySelectorAll("span,div,a,li")].filter(
-      (node) => node.textContent && node.textContent.trim() === task.name,
-    );
-    const target = nodes.find((node) => node.offsetParent !== null);
-    if (!target) {
-      state.video.lastError = `未在当前页面找到任务「${task.name}」，请手动打开后继续。`;
+    const before = currentTaskId();
+    const candidates = [...document.querySelectorAll("span,div,a,li")]
+      .filter((node) => node.textContent && node.textContent.trim() === task.name)
+      .filter((node) => {
+        const rect = node.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0 && getComputedStyle(node).visibility !== "hidden";
+      });
+    if (candidates.length !== 1) {
+      state.video.lastError =
+        candidates.length === 0
+          ? `未在当前页面找到任务「${task.name}」，请手动打开后继续。`
+          : `任务「${task.name}」在当前页面匹配到 ${candidates.length} 处，为避免点错已取消。`;
       log(state.video.lastError);
       renderPanel();
       return false;
     }
-    target.click();
+    const clickable = candidates[0].closest("a,li,[role=button],[class*=task],[class*=Task]") || candidates[0];
+    clickable.click();
     state.video.lastError = "";
+    setTimeout(() => {
+      if (currentTaskId() === before) {
+        log(`已点击「${task.name}」，但页面任务未变化，请手动确认。`);
+        renderPanel();
+      }
+    }, 1200);
     return true;
   }
 
@@ -1103,6 +1122,19 @@
       }),
       el("button", {
         className: "act",
+        textContent: "上一个",
+        onclick: () => {
+          const queue = state.video.queue.length ? state.video.queue : tasks;
+          const current = currentTaskId();
+          const index = queue.findIndex((task) => task.taskId === current);
+          const previous = index > 0 ? queue[index - 1] : null;
+          if (previous) navigateToTask(previous);
+          else log("已经是第一个视频。");
+          renderPanel();
+        },
+      }),
+      el("button", {
+        className: "act",
         textContent: "下一个",
         onclick: () => {
           const queue = state.video.queue.length ? state.video.queue : tasks;
@@ -1118,6 +1150,7 @@
         onclick: () => {
           state.video.enabled = false;
           state.video.queue = [];
+          attachVideo._taskForResume = "";
           const element = pageVideo();
           if (element) element.pause();
           log("已停止播放辅助。");
@@ -1314,11 +1347,7 @@
       state.catalog = catalog;
       renderPanel();
     },
-    setPosition: (taskId, seconds) => {
-      state.video.positions[taskId] = seconds;
-      savePositions();
-    },
-    debug: () => ({ positions: state.video.positions, queue: state.video.queue.map((t) => t.taskId), task: currentTaskId() }),
+    debug: () => ({ positions: state.video.positions, queue: state.video.queue.map((t) => t.taskId), task: currentTaskId(), enabled: state.video.enabled }),
     refresh: async () => {
       state.catalog = await loadCatalog(log);
       return state.catalog;

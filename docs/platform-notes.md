@@ -49,7 +49,8 @@ original attachment remains authoritative.
   that mutates learning state.
 - No attempt to unlock answers. The script reads `isUnLock` only to display answer status; it
   never renders a key the platform did not return.
-- No video playback automation.
+- Video helper only touches the page's real `<video>` element (opt-in); it never fakes watch
+  time or completion, and never calls playback-related platform APIs.
 
 ## Stability risks
 

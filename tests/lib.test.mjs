@@ -182,3 +182,10 @@ test("filterTasks filters by type and learn state", () => {
   assert.equal(L.filterTasks(tasks, { state: "todo" }).length, 2);
   assert.equal(L.filterTasks(tasks, { type: "all", state: "all" }).length, 4);
 });
+
+test("shouldSeek only acts when enabled and the task changed", () => {
+  assert.equal(L.shouldSeek(false, "t2", "t1", 30, 100), null);
+  assert.equal(L.shouldSeek(true, "t2", "t2", 30, 100), null);
+  assert.equal(L.shouldSeek(true, "t2", "t1", 30, 100), 30);
+  assert.equal(L.shouldSeek(true, "t2", "t1", 1, 100), null);
+});
