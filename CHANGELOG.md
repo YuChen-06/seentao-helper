@@ -3,6 +3,19 @@
 All notable changes to this project are documented here. Format roughly follows
 [Keep a Changelog](https://keepachangelog.com/), versions follow SemVer.
 
+## [0.2.2] — 2026-12-14
+
+### Fixed (review)
+
+- Playback persistence and seeking now require the video helper to be enabled;
+  nothing seeks when the feature is off.
+- Auto-advance no longer deletes the saved position before the task actually changes.
+- Task navigation requires a single visible match and warns on ambiguity or no-op clicks.
+- Position saving ignores tiny backward seeks, saves on pause, and binds to the video's task.
+- Removed the shipped `setPosition` helper from the public API surface.
+- Added a "上一个" control to match the documented behaviour.
+- `check` now validates update/download URLs, package.json and CHANGELOG versions.
+
 ## [0.2.1] — 2026-12-14
 
 ### Changed
