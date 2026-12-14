@@ -10,6 +10,8 @@ What the userscript relies on. No account identifiers, no signed URLs, no tokens
   `userId, userToken, userName, memberId, schoolId, memberType, orgId`.
 - `classId` (the teaching class) is **not** in storage. It appears only in request bodies
   once a class context is open, so the script captures it from real requests.
+- The script stores the owning `userId` next to any cached `classId`; when `qs.userId`
+  changes (account switch) the cached context and catalog are discarded.
 - Every API call sends the same identity fields as form data (`userType=PLATFORM`,
   `orgType=SCHOOL` are constants in practice), plus endpoint-specific parameters.
 

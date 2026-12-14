@@ -189,3 +189,32 @@ test("shouldSeek only acts when enabled and the task changed", () => {
   assert.equal(L.shouldSeek(true, "t2", "t1", 30, 100), 30);
   assert.equal(L.shouldSeek(true, "t2", "t1", 1, 100), null);
 });
+
+test("inlineImageUrls keeps platform images and drops videos/duplicates", () => {
+  const content = [
+    "![a](https://api.seentao.com/dbe3/res/download/123)",
+    "![b](https://api.seentao.com/dbe3/res/download/123)",
+    "![c](https://dbe3-public.oss-cn-beijing.aliyuncs.com/x/y.png)",
+    "![v](https://dbe3-public.oss-cn-beijing.aliyuncs.com/x/y.mp4)",
+    "![o](https://example.com/a.png)",
+  ].join("\n");
+  const urls = L.inlineImageUrls(content);
+  assert.equal(urls.length, 2);
+  assert.ok(urls.some((u) => u.endsWith("/123")));
+});
+
+test("sniffExt detects common teaching formats", () => {
+  assert.equal(L.sniffExt(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0, 0, 0, 0, 0])), ".png");
+  assert.equal(L.sniffExt(new Uint8Array([0x25, 0x50, 0x44, 0x46, 0, 0, 0, 0, 0, 0, 0, 0])), ".pdf");
+  assert.equal(L.sniffExt(new Uint8Array([0x50, 0x4b, 3, 4, 0, 0, 0, 0, 0, 0, 0, 0])), ".zip");
+  assert.equal(L.sniffExt(new Uint8Array(3)), "");
+});
+
+test("validateDownload rejects HTML and wrong types", () => {
+  const html = L.utf8("<!doctype html><html><body>login</body></html>");
+  assert.throws(() => L.validateDownload(html, ".pdf"), /HTML/);
+  assert.throws(() => L.validateDownload(L.utf8("%PDF-1.4 xxxxxxxxxxxxx"), ".pptx"), /ZIP/);
+  assert.throws(() => L.validateDownload(new Uint8Array(20), ".pdf"), /不是 PDF/);
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+  assert.equal(L.validateDownload(png, ".png"), ".png");
+});

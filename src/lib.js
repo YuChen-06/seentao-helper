@@ -361,6 +361,48 @@
     });
   }
 
+  const MEDIA_URL = /https?:\/\/(?:api\.seentao\.com\/dbe3\/res\/download\/|dbe3-public\.oss-cn-beijing\.aliyuncs\.com\/)[^\s)"'<>]+/g;
+  const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp)(?:$|\?)/i;
+  const VIDEO_EXT = /\.(mp4|mov|webm|m3u8|avi|mkv)(?:$|\?)/i;
+
+  function inlineImageUrls(content) {
+    if (!content) return [];
+    const found = new Set();
+    for (const match of content.match(MEDIA_URL) || []) {
+      if (VIDEO_EXT.test(match)) continue;
+      if (!IMAGE_EXT.test(match) && !/\/res\/download\/\d+/.test(match)) continue;
+      found.add(match);
+    }
+    return [...found];
+  }
+
+  function sniffExt(bytes) {
+    if (!bytes || bytes.length < 12) return "";
+    if (bytes[0] === 0x89 && bytes[1] === 0x50) return ".png";
+    if (bytes[0] === 0xff && bytes[1] === 0xd8) return ".jpg";
+    if (bytes[0] === 0x47 && bytes[1] === 0x49) return ".gif";
+    if (bytes[0] === 0x25 && bytes[1] === 0x50) return ".pdf";
+    if (bytes[0] === 0x50 && bytes[1] === 0x4b) return ".zip";
+    if (bytes[0] === 0x52 && bytes[8] === 0x57) return ".webp";
+    return "";
+  }
+
+  function looksLikeHtml(bytes) {
+    if (!bytes || bytes.length < 16) return false;
+    const head = String.fromCharCode.apply(null, Array.from(bytes.slice(0, 64))).toLowerCase();
+    return head.includes("<!doctype html") || head.includes("<html");
+  }
+
+  function validateDownload(bytes, expectedExt) {
+    if (!bytes || !bytes.length) throw new Error("空响应");
+    if (looksLikeHtml(bytes)) throw new Error("返回 HTML，登录可能已失效");
+    const sniffed = sniffExt(bytes);
+    if (expectedExt === ".pdf" && sniffed !== ".pdf") throw new Error("内容不是 PDF");
+    if ((expectedExt === ".pptx" || expectedExt === ".docx") && sniffed !== ".zip") throw new Error("内容不是 ZIP 容器");
+    if ([".png", ".jpg", ".jpeg", ".gif", ".webp"].includes(expectedExt) && !sniffed) throw new Error("内容不是图片");
+    return sniffed;
+  }
+
   /* ------------------------------------------------------------------ *
    * Identity capture helper
    * ------------------------------------------------------------------ */
@@ -424,6 +466,10 @@
     resumeSeconds,
     shouldSeek,
     filterTasks,
+    inlineImageUrls,
+    sniffExt,
+    looksLikeHtml,
+    validateDownload,
     IDENTITY_KEYS,
   };
 });

@@ -77,8 +77,21 @@
     }
   }
 
+  const IDENTITY_OWNER_KEY = "seentao-helper.identityOwner";
+
   function rememberIdentity(identity) {
     const { userToken, ...rest } = identity || {};
+    if (rest.userId) {
+      try {
+        sessionStorage.setItem(IDENTITY_OWNER_KEY, String(rest.userId));
+        const overrideRaw = localStorage.getItem("seentao-helper.classId");
+        if (overrideRaw && !overrideRaw.startsWith("{")) {
+          localStorage.setItem("seentao-helper.classId", JSON.stringify({ owner: String(rest.userId), classId: overrideRaw }));
+        }
+      } catch (error) {
+        /* ignore */
+      }
+    }
     state.identity = rest;
     try {
       sessionStorage.setItem(IDENTITY_KEY, JSON.stringify(rest));
@@ -87,16 +100,18 @@
     }
   }
 
-  /* Capture identity from the app's own requests. Runs before the SPA boots. */
-  function debugHit(pageWindow, identity) {
+  function resetIdentityState(reason) {
+    state.identity = null;
+    state.catalog = null;
+    state.catalogError = "";
+    state.video.queue = [];
+    state.video.index = -1;
     try {
-      const box = pageWindow.__seentaoHelperDebug || { hits: 0, lastKeys: [] };
-      box.hits += 1;
-      box.lastKeys = Object.keys(identity || {});
-      pageWindow.__seentaoHelperDebug = box;
+      sessionStorage.removeItem(IDENTITY_KEY);
     } catch (error) {
       /* ignore */
     }
+    if (reason) log(reason);
   }
 
   const PAGE_HOOK = `
@@ -106,16 +121,12 @@
   var KEYS = ["classId","userId","userName","userToken","userType","memberId","orgType","orgId","schoolId","memberType"];
   function grab(body) {
     try {
-      window.__seentaoGrab = window.__seentaoGrab || { calls: 0, withToken: 0, type: "" };
-      window.__seentaoGrab.calls += 1;
-      window.__seentaoGrab.type = body ? body.constructor && body.constructor.name : "none";
       if (!body) return null;
       var text = typeof body === "string" ? body : (body instanceof URLSearchParams ? body.toString() : null);
       if (!text || text.indexOf("userToken=") === -1) return null;
       var p = new URLSearchParams(text), out = {};
       for (var i = 0; i < KEYS.length; i++) { var v = p.get(KEYS[i]); if (v) out[KEYS[i]] = v; }
       if (out.userToken && out.classId) {
-        window.__seentaoGrab.withToken += 1;
         window.__seentaoClassId = out.classId;
         return out;
       }
@@ -175,18 +186,30 @@
     }
   }
 
+  function currentUserId() {
+    const base = readQsIdentity();
+    return base && base.userId ? String(base.userId) : "";
+  }
+
   function readClassId() {
     try {
-      const override = localStorage.getItem("seentao-helper.classId");
-      if (override) return override.trim();
+      const raw = localStorage.getItem("seentao-helper.classId");
+      if (raw) {
+        if (raw.trim().startsWith("{")) {
+          const parsed = JSON.parse(raw);
+          if (parsed && parsed.classId && (!parsed.owner || parsed.owner === currentUserId())) return String(parsed.classId);
+        } else {
+          return raw.trim();
+        }
+      }
     } catch (error) {
       /* ignore */
     }
     if (state.identity && state.identity.classId) return state.identity.classId;
     try {
       const pageWindow = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
-      const live = pageWindow.__seentaoIdentity;
-      if (live && live.classId) return live.classId;
+      const liveClassId = pageWindow.__seentaoClassId;
+      if (liveClassId) return String(liveClassId);
     } catch (error) {
       /* ignore */
     }
@@ -194,49 +217,19 @@
   }
 
   function liveIdentity() {
-    const base = readQsIdentity() || {};
-    const capped = state.identity || {};
-    const merged = { ...base, ...capped };
+    const base = readQsIdentity();
+    if (!base) {
+      if (state.identity) resetIdentityState("登录状态已失效，已清除本地缓存。");
+      return null;
+    }
+    const cached = state.identity || {};
+    if (cached.userId && String(cached.userId) !== String(base.userId)) {
+      resetIdentityState("检测到账号切换，已清除旧账号的课程缓存。");
+    }
+    const merged = { ...base, ...(state.identity || {}) };
     const classId = readClassId();
     if (classId) merged.classId = classId;
-    if (!merged.userToken) return null;
     return merged;
-  }
-
-  function installIdentityHook() {
-    const pageWindow = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
-    const originalFetch = pageWindow.fetch;
-    if (originalFetch && !originalFetch.__seentaoHelper) {
-      const patched = function (input, init) {
-        try {
-          const body = init && init.body;
-          let identity = L.parseIdentity(body);
-          if (!identity && typeof input === "string") identity = L.parseIdentityFromUrl(input);
-          if (identity) { debugHit(pageWindow, identity); rememberIdentity(identity); }
-        } catch (error) {
-          /* ignore */
-        }
-        return originalFetch.apply(this, arguments);
-      };
-      patched.__seentaoHelper = true;
-      pageWindow.fetch = patched;
-    }
-
-    const originalSend = pageWindow.XMLHttpRequest.prototype.send;
-    if (originalSend && !originalSend.__seentaoHelper) {
-      const patchedSend = function (body) {
-        try {
-          let identity = L.parseIdentity(body);
-          if (!identity) identity = L.parseIdentityFromUrl(this.responseURL || "");
-          if (identity) { debugHit(pageWindow, identity); rememberIdentity(identity); }
-        } catch (error) {
-          /* ignore */
-        }
-        return originalSend.apply(this, arguments);
-      };
-      patchedSend.__seentaoHelper = true;
-      pageWindow.XMLHttpRequest.prototype.send = patchedSend;
-    }
   }
 
   function loadPositions() {
@@ -327,7 +320,7 @@
     };
     video.addEventListener("timeupdate", persist);
     video.addEventListener("pause", persist);
-    video.addEventListener("ended", () => {
+    video.addEventListener("ended", async () => {
       const taskId = currentTaskId();
       if (!state.video.enabled || !state.video.autoNext) return;
       const queue = state.video.queue.length ? state.video.queue : videoTasks();
@@ -337,10 +330,16 @@
         return;
       }
       log(`切换到下一个视频：${next.name}`);
-      if (navigateToTask(next) && taskId) {
+      const switched = await navigateToTask(next);
+      if (!switched) {
+        log("自动切换未确认，保留当前任务的断点。");
+        return;
+      }
+      if (taskId) {
         delete state.video.positions[taskId];
         savePositions();
       }
+      attachVideo._taskForResume = "";
     });
     video.addEventListener("pause", () => renderPanel());
     video.addEventListener("play", () => renderPanel());
@@ -377,7 +376,8 @@
     });
   }
 
-  function navigateToTask(task) {
+  function navigateToTask(task, timeoutMs = 4000) {
+    return new Promise((resolve) => {
     const before = currentTaskId();
     const candidates = [...document.querySelectorAll("span,div,a,li")]
       .filter((node) => node.textContent && node.textContent.trim() === task.name)
@@ -392,18 +392,30 @@
           : `任务「${task.name}」在当前页面匹配到 ${candidates.length} 处，为避免点错已取消。`;
       log(state.video.lastError);
       renderPanel();
-      return false;
+      resolve(false);
+      return;
     }
     const clickable = candidates[0].closest("a,li,[role=button],[class*=task],[class*=Task]") || candidates[0];
     clickable.click();
     state.video.lastError = "";
-    setTimeout(() => {
-      if (currentTaskId() === before) {
-        log(`已点击「${task.name}」，但页面任务未变化，请手动确认。`);
-        renderPanel();
+    const deadline = Date.now() + timeoutMs;
+    const check = () => {
+      const now = currentTaskId();
+      if (now && now !== before) {
+        resolve(true);
+        return;
       }
-    }, 1200);
-    return true;
+      if (Date.now() > deadline) {
+        state.video.lastError = `已点击「${task.name}」，但页面任务未变化，已取消自动切换。`;
+        log(state.video.lastError);
+        renderPanel();
+        resolve(false);
+        return;
+      }
+      setTimeout(check, 300);
+    };
+    setTimeout(check, 300);
+    });
   }
 
   /* ------------------------------------------------------------------ *
@@ -654,42 +666,73 @@
   /* ------------------------------------------------------------------ *
    * Download helpers
    * ------------------------------------------------------------------ */
+  const activeRequests = new Set();
+
+  function abortDownloads() {
+    for (const entry of activeRequests) {
+      try {
+        if (entry.abort) entry.abort();
+      } catch (error) {
+        /* ignore */
+      }
+    }
+    activeRequests.clear();
+  }
+
   function fetchBytes(url, onProgress) {
     return new Promise((resolve, reject) => {
-      const request = {
-        method: "GET",
-        url,
-        responseType: "arraybuffer",
-        timeout: 120000,
-        onload: (response) => {
-          if (response.status >= 200 && response.status < 300) resolve(new Uint8Array(response.response));
-          else reject(new Error(`HTTP ${response.status}`));
-        },
-        onerror: () => reject(new Error("网络错误")),
-        ontimeout: () => reject(new Error("超时")),
+      if (state.cancelled) {
+        reject(new Cancelled("cancelled"));
+        return;
+      }
+      const guard = withTimeout(120000);
+      let entry = null;
+      const finish = (fn, value) => {
+        guard.clear();
+        if (entry) activeRequests.delete(entry);
+        fn(value);
       };
-      if (typeof GM_xmlhttpRequest === "function") GM_xmlhttpRequest(request);
-      else {
-        const guard = withTimeout(120000);
-        fetch(url, { credentials: "omit", signal: guard.signal })
+      if (typeof GM_xmlhttpRequest === "function") {
+        const request = {
+          method: "GET",
+          url,
+          responseType: "arraybuffer",
+          timeout: 120000,
+          onload: (response) => {
+            if (response.status >= 200 && response.status < 300) finish(resolve, new Uint8Array(response.response));
+            else finish(reject, new Error(`HTTP ${response.status}`));
+          },
+          onerror: () => finish(reject, new Error("网络错误")),
+          ontimeout: () => finish(reject, new Error("超时")),
+          onabort: () => finish(reject, new Cancelled("cancelled")),
+        };
+        if (onProgress) request.onprogress = onProgress;
+        const handle = GM_xmlhttpRequest(request);
+        entry = { abort: () => (handle && handle.abort ? handle.abort() : undefined) };
+        activeRequests.add(entry);
+      } else {
+        const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+        entry = { abort: () => (controller ? controller.abort() : undefined) };
+        activeRequests.add(entry);
+        fetch(url, { credentials: "omit", signal: controller ? controller.signal : guard.signal })
           .then((response) => {
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
             return response.arrayBuffer();
           })
-          .then((buffer) => resolve(new Uint8Array(buffer)))
-          .catch(reject)
-          .finally(guard.clear);
+          .then((buffer) => finish(resolve, new Uint8Array(buffer)))
+          .catch((error) => finish(reject, state.cancelled ? new Cancelled("cancelled") : error));
       }
-      if (onProgress) request.onprogress = onProgress;
     });
   }
 
-  async function withRetry(fn, attempts = 2) {
+  async function withRetry(fn, attempts = 2, shouldStop = () => false) {
     let lastError;
     for (let attempt = 0; attempt < attempts; attempt += 1) {
+      if (shouldStop()) throw new Cancelled("cancelled");
       try {
         return await fn();
       } catch (error) {
+        if (error instanceof Cancelled) throw error;
         lastError = error;
         await sleep(600 * (attempt + 1));
       }
@@ -714,21 +757,32 @@
    * ------------------------------------------------------------------ */
   function collectDownloads(catalog) {
     const items = [];
+    const seenUrls = new Set();
     catalog.chapters.forEach((chapter, chapterIndex) => {
       chapter.projects.forEach((project, projectIndex) => {
         project.tasks.forEach((task, taskIndex) => {
-          if (!task.attachment) return;
-          if (task.attachment.kind === "video" && !state.settings.includeVideos) return;
-          if (state.settings.onlyLearned && task.learnState !== "HAVE_LEARNED") return;
-          items.push({
-            chapter,
-            chapterIndex,
-            project,
-            projectIndex,
-            task,
-            taskIndex,
-            attachment: task.attachment,
-          });
+          const includeTask = !state.settings.onlyLearned || task.learnState === "HAVE_LEARNED";
+          if (!includeTask) return;
+          if (task.attachment) {
+            if (!(task.attachment.kind === "video" && !state.settings.includeVideos)) {
+              items.push({ chapter, chapterIndex, project, projectIndex, task, taskIndex, attachment: task.attachment });
+            }
+          }
+          if (state.settings.includeInlineImages) {
+            for (const url of L.inlineImageUrls(task.content)) {
+              if (seenUrls.has(url)) continue;
+              seenUrls.add(url);
+              items.push({
+                chapter,
+                chapterIndex,
+                project,
+                projectIndex,
+                task,
+                taskIndex,
+                attachment: { name: `${task.name}-${url.split("/").pop()}`, url, kind: "inline-image", size: 0 },
+              });
+            }
+          }
         });
       });
     });
@@ -736,23 +790,14 @@
   }
 
   function packagePath(item, chapterDir) {
-    const folder =
-      item.attachment.kind === "pdf"
-        ? "PDF"
-        : item.attachment.kind === "ppt"
-          ? "PPT"
-          : item.attachment.kind === "image"
-            ? "图片"
-            : "其他附件";
+    const kind = item.attachment.kind;
+    const folder = kind === "pdf" ? "PDF" : kind === "ppt" ? "PPT" : kind === "image" || kind === "inline-image" ? "图片" : "其他附件";
     const prefix = `${item.projectIndex + 1}.${item.taskIndex + 1}-`;
-    return {
-      folder,
-      name: L.safeName(prefix + item.attachment.name),
-      path: `${chapterDir}/${folder}/${L.safeName(prefix + item.attachment.name)}`,
-    };
+    const name = item.finalName || L.safeName(prefix + item.attachment.name);
+    return { folder, name, path: `${chapterDir}/${folder}/${name}` };
   }
 
-  function buildMarkdownFiles(catalog) {
+  function buildMarkdownFiles(catalog, urlMap) {
     const files = [];
     const chaptersMeta = catalog.chapters.map((chapter, index) => ({
       ...chapter,
@@ -760,24 +805,36 @@
     }));
     files.push({ path: "00-课程总索引.md", text: L.renderIndex(catalog.courseName, chaptersMeta) });
     for (const chapter of chaptersMeta) {
-      files.push({
-        path: `${chapter.dir}/README.md`,
-        text: L.renderChapterReadme(chapter),
-      });
+      const projects = chapter.projects.map((project) => ({
+        ...project,
+        tasks: project.tasks.map((task) => {
+          let content = task.content || "";
+          for (const [url, info] of urlMap) {
+            if (info.chapterDir === chapter.dir) content = content.split(url).join(`图片/${info.name}`);
+          }
+          return { ...task, content };
+        }),
+      }));
+      files.push({ path: `${chapter.dir}/README.md`, text: L.renderChapterReadme(chapter) });
       files.push({
         path: `${chapter.dir}/教学内容.md`,
-        text: L.renderTeaching(chapter.name, chapter.projects, (task) =>
-          task.attachment && task.attachment.kind !== "video" ? [task.attachment] : [],
+        text: L.renderTeaching(chapter.name, projects, (task) =>
+          task.attachment && task.attachment.kind !== "video" && task.attachment.kind !== "inline-image"
+            ? [task.attachment]
+            : [],
         ),
       });
       if (chapter.quizzes.length) {
-        files.push({
-          path: `${chapter.dir}/章节题库.md`,
-          text: L.renderQuestionBank(chapter.name, chapter.quizzes),
-        });
+        files.push({ path: `${chapter.dir}/章节题库.md`, text: L.renderQuestionBank(chapter.name, chapter.quizzes) });
       }
     }
     return { files, chaptersMeta };
+  }
+
+  class Cancelled extends Error {}
+
+  function ensureActive() {
+    if (state.cancelled) throw new Cancelled("cancelled");
   }
 
   async function buildPackage(markdownOnly) {
@@ -787,69 +844,112 @@
       state.catalog = await loadCatalog(log);
     }
     const catalog = state.catalog;
-    const { files, chaptersMeta } = buildMarkdownFiles(catalog);
-    const zipFiles = files.map((file) => ({ path: `${L.safeName(catalog.courseName)}/${file.path}`, data: L.utf8(file.text) }));
+    const prefix = L.safeName(catalog.courseName);
+    state.cancelled = false;
+    state.busy = true;
+    state.progress = { done: 0, total: 0, label: "准备" };
+    const failures = [];
+    const zipFiles = [];
+    const urlMap = new Map();
 
-    if (!markdownOnly) {
-      const items = collectDownloads(catalog);
-      if (!items.length) {
-        throw new Error("没有可下载的附件；检查设置或先在页面打开课程。");
-      }
-      state.cancelled = false;
-      state.busy = true;
-      state.progress = { done: 0, total: items.length, label: "下载附件" };
-      renderPanel();
-      const failed = [];
-      let cursor = 0;
-      const worker = async () => {
-        while (cursor < items.length && !state.cancelled) {
-          const item = items[cursor];
-          cursor += 1;
-          const chapter = chaptersMeta[item.chapterIndex];
-          const target = packagePath(item, chapter.dir);
+    try {
+      const items = markdownOnly ? [] : collectDownloads(catalog);
+      const inlineItems = items.filter((item) => item.attachment.kind === "inline-image");
+      const fileItems = items.filter((item) => item.attachment.kind !== "inline-image");
+
+      // Inline images come first: their names (and extensions) shape the Markdown.
+      if (inlineItems.length) {
+        state.progress = { done: 0, total: inlineItems.length, label: "下载正文图片" };
+        renderPanel();
+        for (const item of inlineItems) {
+          ensureActive();
+          const chapter = catalog.chapters[item.chapterIndex];
+          const chapterDir = `${L.pad2(item.chapterIndex + 1)}-${L.slug(chapter.name)}`;
+          const base = L.safeName(`${item.projectIndex + 1}.${item.taskIndex + 1}-${item.task.name}-${item.attachment.url.split("/").pop()}`);
           try {
-            const bytes = await withRetry(() => fetchBytes(item.attachment.url));
-            zipFiles.push({ path: `${L.safeName(catalog.courseName)}/${target.path}`, data: bytes });
+            const bytes = await withRetry(() => fetchBytes(item.attachment.url), 2, ensureActive);
+            const ext = L.validateDownload(bytes, "") || ".png";
+            const name = base + ext;
+            urlMap.set(item.attachment.url, { chapterDir, name });
+            zipFiles.push({ path: `${prefix}/${chapterDir}/图片/${name}`, data: bytes });
             state.progress.done += 1;
-            log(`✓ ${target.name}`);
           } catch (error) {
-            failed.push({ name: target.name, error: String(error.message || error) });
-            log(`✗ ${target.name}：${error.message || error}`);
+            if (error instanceof Cancelled) break;
+            failures.push({ name: item.attachment.name, error: String(error.message || error) });
           }
           renderPanel();
         }
-      };
-      const workers = Array.from(
-        { length: Math.max(1, Math.min(4, Number(state.settings.concurrency) || 2)) },
-        () => worker(),
-      );
-      await Promise.all(workers);
-      state.busy = false;
-      if (state.cancelled) log("已取消，保留已完成的文件。");
-      if (failed.length) log(`完成 ${state.progress.done}/${items.length}，失败 ${failed.length} 个。`);
-      else log(`完成 ${state.progress.done}/${items.length}。`);
-    }
-
-    // Two chapters can slug to the same folder name; keep every entry distinct.
-    const seen = new Set();
-    for (const file of zipFiles) {
-      let candidate = file.path;
-      let counter = 2;
-      while (seen.has(candidate)) {
-        const dot = candidate.lastIndexOf(".");
-        candidate = dot > 0 ? `${candidate.slice(0, dot)}-${counter}${candidate.slice(dot)}` : `${candidate}-${counter}`;
-        counter += 1;
       }
-      seen.add(candidate);
-      file.path = candidate;
+
+      const { files } = buildMarkdownFiles(catalog, urlMap);
+      for (const file of files) zipFiles.push({ path: `${prefix}/${file.path}`, data: L.utf8(file.text) });
+
+      if (fileItems.length) {
+        state.progress = { done: 0, total: fileItems.length, label: "下载附件" };
+        renderPanel();
+        let cursor = 0;
+        const worker = async () => {
+          while (cursor < fileItems.length && !state.cancelled) {
+            const item = fileItems[cursor];
+            cursor += 1;
+            const chapterDir = `${L.pad2(item.chapterIndex + 1)}-${L.slug(item.chapter.name)}`;
+            const target = packagePath(item, chapterDir);
+            const limitMb = Number(state.settings.maxFileMB) || 200;
+            try {
+              ensureActive();
+              if (item.attachment.size && item.attachment.size > limitMb * 1048576) {
+                throw new Error(`超过单文件上限 ${limitMb} MB`);
+              }
+              const bytes = await withRetry(() => fetchBytes(item.attachment.url), 2, ensureActive);
+              L.validateDownload(bytes, (item.attachment.name.match(/\.[a-z0-9]+$/i) || [""])[0].toLowerCase());
+              zipFiles.push({ path: `${prefix}/${target.path}`, data: bytes });
+              state.progress.done += 1;
+              log(`✓ ${target.name}`);
+            } catch (error) {
+              if (error instanceof Cancelled) break;
+              failures.push({ name: target.name, error: String(error.message || error) });
+              log(`✗ ${target.name}：${error.message || error}`);
+            }
+            renderPanel();
+          }
+        };
+        await Promise.all(
+          Array.from({ length: Math.max(1, Math.min(4, Number(state.settings.concurrency) || 2)) }, () => worker()),
+        );
+      }
+
+      if (state.cancelled) log("已取消，保留已完成的部分。");
+      if (failures.length) {
+        log(`完成：${state.progress.done}，失败 ${failures.length} 个。`);
+        for (const item of failures.slice(0, 5)) log(`  ✗ ${item.name}：${item.error}`);
+      } else if (state.progress.total) {
+        log(`完成 ${state.progress.done}/${state.progress.total}。`);
+      }
+
+      const seen = new Set();
+      for (const file of zipFiles) {
+        let candidate = file.path;
+        let counter = 2;
+        while (seen.has(candidate)) {
+          const dot = candidate.lastIndexOf(".");
+          candidate = dot > 0 ? `${candidate.slice(0, dot)}-${counter}${candidate.slice(dot)}` : `${candidate}-${counter}`;
+          counter += 1;
+        }
+        seen.add(candidate);
+        file.path = candidate;
+      }
+      const totalBytes = zipFiles.reduce((sum, file) => sum + (file.data ? file.data.length : 0), 0);
+      if (totalBytes > 300 * 1024 * 1024) {
+        log(`提示：本次内容约 ${(totalBytes / 1048576).toFixed(0)} MB，ZIP 在内存中构建。`);
+      }
+      const zip = L.makeZip(zipFiles);
+      const stamp = new Date().toISOString().slice(0, 10);
+      saveBlob(zip, `${prefix}-${stamp}.zip`, "application/zip");
+      log(`已生成 ZIP：${zipFiles.length} 个文件，${(zip.length / 1048576).toFixed(1)} MB`);
+    } finally {
+      state.busy = false;
+      renderPanel();
     }
-    const totalBytes = zipFiles.reduce((sum, file) => sum + (file.data ? file.data.length : 0), 0);
-    if (totalBytes > 300 * 1024 * 1024) log(`提示：本次内容约 ${(totalBytes / 1048576).toFixed(0)} MB，ZIP 在内存中构建，低内存设备可能失败。`);
-    const zip = L.makeZip(zipFiles);
-    const stamp = new Date().toISOString().slice(0, 10);
-    saveBlob(zip, `${L.safeName(catalog.courseName)}-${stamp}.zip`, "application/zip");
-    log(`已生成 ZIP：${zipFiles.length} 个文件，${(zip.length / 1048576).toFixed(1)} MB`);
-    renderPanel();
   }
 
   /* ------------------------------------------------------------------ *
@@ -1128,7 +1228,7 @@
           const current = currentTaskId();
           const index = queue.findIndex((task) => task.taskId === current);
           const previous = index > 0 ? queue[index - 1] : null;
-          if (previous) navigateToTask(previous);
+          if (previous) navigateToTask(previous).then(() => renderPanel());
           else log("已经是第一个视频。");
           renderPanel();
         },
@@ -1139,7 +1239,7 @@
         onclick: () => {
           const queue = state.video.queue.length ? state.video.queue : tasks;
           const next = L.nextVideoTask(queue, currentTaskId());
-          if (next) navigateToTask(next);
+          if (next) navigateToTask(next).then(() => renderPanel());
           else log("已经是最后一个视频。");
           renderPanel();
         },
@@ -1186,7 +1286,7 @@
         onclick: () => {
           state.video.queue = tasks;
           state.video.index = index;
-          navigateToTask(task);
+          navigateToTask(task).then(() => renderPanel());
           renderPanel();
         },
       });
@@ -1248,6 +1348,7 @@
         disabled: !state.busy,
         onclick: () => {
           state.cancelled = true;
+          abortDownloads();
           log("正在取消…");
         },
       }),
@@ -1282,10 +1383,22 @@
       state.settings.onlyLearned = learned.checked;
       saveSettings();
     };
+    const inline = el("input", { type: "checkbox", checked: state.settings.includeInlineImages !== false });
+    inline.onchange = () => {
+      state.settings.includeInlineImages = inline.checked;
+      saveSettings();
+    };
+    const limit = el("input", { type: "number", min: "10", max: "1024", value: state.settings.maxFileMB || 200 });
+    limit.onchange = () => {
+      state.settings.maxFileMB = Math.max(10, Math.min(1024, Number(limit.value) || 200));
+      saveSettings();
+    };
     wrap.append(
       el("label", {}, [document.createTextNode("并发下载数"), number]),
       el("label", {}, [videos, document.createTextNode("包含视频（体积大，默认关闭）")]),
       el("label", {}, [learned, document.createTextNode("仅导出已完成任务")]),
+      el("label", {}, [inline, document.createTextNode("包含正文内嵌图片")]),
+      el("label", {}, [document.createTextNode("单文件上限（MB）"), limit]),
       el("p", { textContent: "设置保存在浏览器本地，不上传。" }),
     );
     return wrap;
@@ -1317,7 +1430,6 @@
   }
 
   /* ------------------------------------------------------------------ */
-  installIdentityHook();
   injectPageHook();
 
   function boot() {
@@ -1333,24 +1445,41 @@
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
   else boot();
 
+  const TEST_MODE = (() => {
+    try {
+      return localStorage.getItem("seentao-helper.testMode") === "1";
+    } catch (error) {
+      return false;
+    }
+  })();
+
   globalThis.SeentaoHelper = {
     version: VERSION,
-    get identity() {
-      const { userToken, ...safe } = liveIdentity() || {};
-      return safe;
-    },
-    get catalog() {
-      return state.catalog;
-    },
     open: () => togglePanel(true),
-    setCatalog: (catalog) => {
-      state.catalog = catalog;
-      renderPanel();
-    },
-    debug: () => ({ positions: state.video.positions, queue: state.video.queue.map((t) => t.taskId), task: currentTaskId(), enabled: state.video.enabled }),
     refresh: async () => {
       state.catalog = await loadCatalog(log);
       return state.catalog;
     },
+    ...(TEST_MODE
+      ? {
+          get identity() {
+            const { userToken, ...safe } = liveIdentity() || {};
+            return safe;
+          },
+          get catalog() {
+            return state.catalog;
+          },
+          setCatalog: (catalog) => {
+            state.catalog = catalog;
+            renderPanel();
+          },
+          debug: () => ({
+            positions: state.video.positions,
+            queue: state.video.queue.map((task) => task.taskId),
+            task: currentTaskId(),
+            enabled: state.video.enabled,
+          }),
+        }
+      : {}),
   };
 })();

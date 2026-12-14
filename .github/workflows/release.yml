@@ -15,12 +15,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
-      - name: Verify tag matches userscript version
+      - name: Verify release consistency
         run: |
           TAG="${GITHUB_REF_NAME#v}"
           VER=$(grep -m1 '^// @version' seentao-helper.user.js | awk '{print $3}')
           echo "tag=$TAG version=$VER"
           test "$TAG" = "$VER"
+          grep -q "^## \[$TAG\]" CHANGELOG.md
+          grep -q "^// @license      MIT" seentao-helper.user.js
+          test "$(wc -c < seentao-helper.user.js)" -lt 2097152
+          ! grep -qE "eval\(|new Function\(" seentao-helper.user.js
       - name: Create or update release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
