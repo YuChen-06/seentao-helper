@@ -101,3 +101,37 @@ test("makeZip produces a valid stored archive", () => {
   const listing = execFileSync("unzip", ["-t", file]).toString();
   assert.match(listing, /No errors detected/);
 });
+
+test("parseIdentityFromUrl reads query strings", () => {
+  const id = L.parseIdentityFromUrl("https://edu.seentao.com/api/x?classId=9&userToken=abc");
+  assert.equal(id.classId, "9");
+  assert.equal(L.parseIdentityFromUrl("https://edu.seentao.com/api/x"), null);
+});
+
+test("parseIdentity accepts URLSearchParams", () => {
+  const params = new URLSearchParams("classId=2&userToken=zzz&userId=5");
+  const id = L.parseIdentity(params);
+  assert.equal(id.userToken, "zzz");
+});
+
+test("renderTeaching keeps task order and marks missing content", () => {
+  const md = L.renderTeaching("章", [
+    { projectName: "项目", tasks: [
+      { name: "任务A", taskType: 2, content: "正文A" },
+      { name: "任务B", taskType: 1 },
+    ] },
+  ], () => []);
+  assert.ok(md.indexOf("1.1 任务A") < md.indexOf("1.2 任务B"));
+  assert.ok(md.includes("正文A"));
+  assert.ok(md.includes("该任务无平台正文"));
+});
+
+test("renderChapterReadme lists projects and question bank link", () => {
+  const md = L.renderChapterReadme({
+    name: "章",
+    projects: [{ projectName: "P1", tasks: [{}, {}] }],
+    quizzes: [{ questions: [{}] }],
+  });
+  assert.ok(md.includes("章节题库.md"));
+  assert.ok(md.includes("| P1 | 2 |"));
+});
