@@ -59,7 +59,9 @@
 
 ## 兼容性
 
-- 实测：Chrome 159（系统 Chrome）+ Tampermonkey 5.5.1；Chrome for Testing 156 亦完成安装验证。
+- 安装验证：Chrome for Testing 156 + Tampermonkey 5.5.1（扩展面板可见脚本、可加载）。
+- 功能验证：内置构建文件注入同一登录页面，配最小 GM 兼容层运行；真实课程读取 5 章/8 项目/123 任务，完整导出 71 个附件 0 失败。
+- 视频辅助在合成页面（真实 `<video>`）验证；该账号当前平台 UI 显示项目已收回，任务播放器页面无法打开，因此真实播放器行为未验证。
 - Firefox / Edge 使用 Tampermonkey 理论可用，未实测。
 
 ## 开发
