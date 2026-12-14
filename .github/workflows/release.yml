@@ -25,6 +25,11 @@ jobs:
           grep -q "^// @license      MIT" seentao-helper.user.js
           test "$(wc -c < seentao-helper.user.js)" -lt 2097152
           ! grep -qE "eval\(|new Function\(" seentao-helper.user.js
+      - name: Released file equals the tested develop artifact
+        run: |
+          git fetch --depth=1 origin develop
+          git show origin/develop:seentao-helper.user.js > /tmp/develop.user.js
+          cmp /tmp/develop.user.js seentao-helper.user.js
       - name: Create or update release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

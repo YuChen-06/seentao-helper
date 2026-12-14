@@ -108,6 +108,11 @@
     state.video.index = -1;
     try {
       sessionStorage.removeItem(IDENTITY_KEY);
+      const raw = localStorage.getItem("seentao-helper.classId");
+      if (raw && raw.trim().startsWith("{")) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.owner && parsed.owner !== currentUserId()) localStorage.removeItem("seentao-helper.classId");
+      }
     } catch (error) {
       /* ignore */
     }
@@ -170,7 +175,7 @@
       if (!raw) return null;
       const data = JSON.parse(raw);
       if (!data.userToken) return null;
-      return {
+      const identity = {
         userId: data.userId,
         userName: data.userName,
         userToken: data.userToken,
@@ -181,6 +186,8 @@
         userType: "PLATFORM",
         orgType: "SCHOOL",
       };
+      rememberIdentity(identity);
+      return identity;
     } catch (error) {
       return null;
     }
@@ -192,15 +199,22 @@
   }
 
   function readClassId() {
+    const owner = currentUserId();
     try {
       const raw = localStorage.getItem("seentao-helper.classId");
       if (raw) {
         if (raw.trim().startsWith("{")) {
           const parsed = JSON.parse(raw);
-          if (parsed && parsed.classId && (!parsed.owner || parsed.owner === currentUserId())) return String(parsed.classId);
-        } else {
-          return raw.trim();
+          if (!parsed || !parsed.classId) return "";
+          if (parsed.owner && owner && String(parsed.owner) !== owner) {
+            localStorage.removeItem("seentao-helper.classId");
+            return "";
+          }
+          return String(parsed.classId);
         }
+        // Legacy plain value: bind it to the current account (if known) before use.
+        if (owner) localStorage.setItem("seentao-helper.classId", JSON.stringify({ owner, classId: raw.trim() }));
+        return raw.trim();
       }
     } catch (error) {
       /* ignore */
@@ -321,6 +335,7 @@
     video.addEventListener("timeupdate", persist);
     video.addEventListener("pause", persist);
     video.addEventListener("ended", async () => {
+      if (video !== pageVideo()) return;
       const taskId = currentTaskId();
       if (!state.video.enabled || !state.video.autoNext) return;
       const queue = state.video.queue.length ? state.video.queue : videoTasks();
@@ -660,6 +675,8 @@
       courseName: course.data.courseName || "课程",
       courseVersionId,
       chapters,
+      ownerId: liveIdentity() ? String(liveIdentity().userId || "") : "",
+      classId: courseVersionId,
     };
   }
 
@@ -809,7 +826,8 @@
         ...project,
         tasks: project.tasks.map((task) => {
           let content = task.content || "";
-          for (const [url, info] of urlMap) {
+          const ordered = [...urlMap.entries()].sort((a, b) => b[0].length - a[0].length);
+          for (const [url, info] of ordered) {
             const target = info.chapterDir === chapter.dir ? `图片/${info.name}` : `../${info.chapterDir}/图片/${info.name}`;
             content = content.split(url).join(target);
           }
@@ -844,6 +862,12 @@
       log("先读取课程结构…");
       state.catalog = await loadCatalog(log);
     }
+    const identity = liveIdentity();
+    if (!identity) throw new Error("登录状态已失效，请刷新页面后重试。");
+    if (state.catalog.ownerId && state.catalog.ownerId !== String(identity.userId || "")) {
+      log("检测到账号变化，重新读取课程结构…");
+      state.catalog = await loadCatalog(log);
+    }
     const catalog = state.catalog;
     const prefix = L.safeName(catalog.courseName);
     state.cancelled = false;
@@ -869,8 +893,16 @@
           const base = L.safeName(`${item.projectIndex + 1}.${item.taskIndex + 1}-${item.task.name}-${item.attachment.url.split("/").pop()}`);
           try {
             const bytes = await withRetry(() => fetchBytes(item.attachment.url), 2, ensureActive);
-            const ext = L.validateDownload(bytes, "") || ".png";
-            const name = base + ext;
+            const sniffed = L.validateDownload(bytes, "");
+            if (!sniffed) throw new Error("无法识别的图片格式，已跳过");
+            const ext = sniffed;
+            let name = base + ext;
+            const used = [...urlMap.values()].filter((value) => value.chapterDir === chapterDir).map((value) => value.name);
+            let counter = 2;
+            while (used.includes(name)) {
+              name = `${base}-${counter}${ext}`;
+              counter += 1;
+            }
             urlMap.set(item.attachment.url, { chapterDir, name });
             zipFiles.push({ path: `${prefix}/${chapterDir}/图片/${name}`, data: bytes });
             state.progress.done += 1;
@@ -902,6 +934,7 @@
                 throw new Error(`超过单文件上限 ${limitMb} MB`);
               }
               const bytes = await withRetry(() => fetchBytes(item.attachment.url), 2, ensureActive);
+              if (bytes.length > limitMb * 1048576) throw new Error(`超过单文件上限 ${limitMb} MB`);
               L.validateDownload(bytes, (item.attachment.name.match(/\.[a-z0-9]+$/i) || [""])[0].toLowerCase());
               zipFiles.push({ path: `${prefix}/${target.path}`, data: bytes });
               state.progress.done += 1;
