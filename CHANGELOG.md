@@ -5,6 +5,11 @@ All notable changes to this project are documented here. Format roughly follows
 
 ## [0.2.4] — 2026-12-14
 
+### Published
+
+- Greasy Fork: https://greasyfork.org/zh-CN/scripts/610818
+- GitHub release with the same `seentao-helper.user.js`.
+
 ### Changed
 
 - Script name unified as "Seentao Helper — 新道云学习助手" for the Greasy Fork listing.
