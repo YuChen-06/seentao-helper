@@ -1,6 +1,6 @@
 {
   "name": "seentao-helper",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "private": true,
   "description": "Userscript for edu.seentao.com: course outline, material download, Markdown/ZIP export",
   "license": "MIT",

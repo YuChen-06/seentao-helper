@@ -3,6 +3,13 @@
 All notable changes to this project are documented here. Format roughly follows
 [Keep a Changelog](https://keepachangelog.com/), versions follow SemVer.
 
+## [0.2.3] — 2026-12-14
+
+### Added
+
+- Tag-driven release workflow: verifies the tag equals `@version` and uploads
+  `seentao-helper.user.js` to the GitHub Release.
+
 ## [0.2.2] — 2026-12-14
 
 ### Fixed (review)

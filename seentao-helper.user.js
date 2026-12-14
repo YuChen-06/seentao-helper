@@ -2,7 +2,7 @@
 // @name         Seentao Helper
 // @name:zh-CN   Seentao 学习助手
 // @namespace    https://github.com/YuChen-06/seentao-helper
-// @version      0.2.2
+// @version      0.2.3
 // @description  Read-only helper for edu.seentao.com: course outline, material download and Markdown/ZIP export. No auto-answers, no progress faking.
 // @description:zh-CN Seentao 教学平台只读增强：课程目录、资料批量下载、Markdown/ZIP 归档。不自动答题、不伪造学习进度。
 // @author       YuChen-06
@@ -470,7 +470,7 @@
   const L = globalThis.SeentaoLib;
   if (!L) return;
 
-  const VERSION = "0.2.2";
+  const VERSION = "0.2.3";
   const PANEL_ID = "seentao-helper-panel";
   const FAB_ID = "seentao-helper-fab";
   const SETTINGS_KEY = "seentao-helper-settings";
