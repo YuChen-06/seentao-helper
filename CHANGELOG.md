@@ -3,6 +3,12 @@
 All notable changes to this project are documented here. Format roughly follows
 [Keep a Changelog](https://keepachangelog.com/), versions follow SemVer.
 
+## [0.2.4] — 2026-12-14
+
+### Changed
+
+- Script name unified as "Seentao Helper — 新道云学习助手" for the Greasy Fork listing.
+
 ## [0.2.3] — 2026-12-14
 
 ### Added
