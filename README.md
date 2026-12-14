@@ -38,7 +38,7 @@ Chrome 138+ 需要在 `chrome://extensions` 里为 Tampermonkey 打开 **开发�
 说明：
 
 - 视频默认不打包；开启后体积会显著增大。
-- 附件文本（PDF/PPT）不会在脚本内解析，教学内容中给出附件链接；ZIP 内含原始文件。
+- 附件文本（PDF/PPT）不在脚本内解析；教学内容中列出附件名称与类型，ZIP 内含原始文件。
 - 题库答案只有两种来源：平台错题本公布，或平台判定该作答正确后据此确定；其余标注「未确认」。
 
 ## 兼容性
@@ -49,9 +49,9 @@ Chrome 138+ 需要在 `chrome://extensions` 里为 Tampermonkey 打开 **开发�
 ## 隐私
 
 - 不上传任何数据，不含统计、遥测或远程配置。
-- 登录参数只保存在当前标签页的 `sessionStorage`，关闭标签页即失效；不写入磁盘，不发往第三方。
+- 登录 token 只从页面自身的 `localStorage.qs` 读取使用，脚本不会复制到别处；脚本只缓存非敏感字段（classId 等）在 `sessionStorage`，关闭标签页即失效，浏览器若开启会话恢复可能保留该缓存。
 - 设置保存在 `GM_setValue`（或 localStorage），仅本地。
-- 网络请求只发往 `@connect` 中列出的平台与对象存储域名。
+- 网络请求只发往 `@connect` 中列出的平台与对象存储域名（`edu.seentao.com`、`api.seentao.com`、`dbe3-public.oss-cn-beijing.aliyuncs.com`、`oss-public.seentao.com`、`pbu-public.oss-cn-beijing.aliyuncs.com`）。
 
 ## 已知限制
 
