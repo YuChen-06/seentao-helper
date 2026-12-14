@@ -8,7 +8,7 @@
 | 分支 | `main` = 安装文件 + 说明；`develop` = 源码、测试、文档、CI |
 | 版本 | 见 `userscript.meta.json`（与 `package.json`、CHANGELOG 首行一致，`npm run check` 校验） |
 | Greasy Fork | <https://greasyfork.org/zh-CN/scripts/610818> |
-| GF 同步源 | `https://github.com/YuChen-06/seentao-helper/releases/latest/download/seentao-helper.user.js`，模式「自动」 |
+| GF 同步源 | `https://github.com/YuChen-06/seentao-helper/releases/latest/download/seentao-helper.user.js`，模式「自动」；已同步 0.2.6 |
 | GitHub webhook | 已移除。GF 页面生成的三组 secret 逐个测试，投递均返回 `403 Invalid HTTP Response: 403` |
 | CI | `ci`：develop push/PR；`release`：tag `v*` |
 
