@@ -9,7 +9,7 @@
 | CI | `ci` workflow 在 develop 通过（build → 差异检查 → 静态检查 → 单测 → 敏感信息扫描） |
 | 版本 | `0.2.4`（`userscript.meta.json`，构建时写入头部） |
 | Greasy Fork | <https://greasyfork.org/zh-CN/scripts/610818>（已发布） |
-| 同步 | GF 源同步 = raw `main`，模式「自动」；最后一次成功同步 2026-12-14 |
+| 同步 | GF 源同步 = release 资产 `releases/latest/download/seentao-helper.user.js`，模式「自动」；已验证同步到 0.2.5 |
 | 脚本体积 | 约 47 KB，未压缩、未混淆，符合 Greasy Fork 2 MB 限制 |
 | 元数据 | `@name`、`@name:zh-CN`、`@namespace`、`@version`、`@description(:zh-CN)`、`@author`、`@license MIT`、`@match`、`@grant`、`@connect`、`@run-at`、`@supportURL` |
 | 隐私 | 无遥测、无上传；token 只在页面 `sessionStorage` |
@@ -19,7 +19,8 @@
 - 仓库已转为 public，匿名可访问 API / raw / release 附件（均 200）。
 - Release：`v0.2.0` 至 `v0.2.4`；`v0.2.3` 起由 tag 触发的 `release` workflow 自动上传资产。
 - Greasy Fork 脚本 ID `610818`，版本 0.2.4，页面与安装代码均 200。
-- GitHub webhook 已添加（push 事件），但投递返回 `403 Invalid HTTP Response: 403`；GF 侧“最后一次成功同步”正常，以 GF 自动同步与手动“更新设置并立即同步”为准。
+- GitHub webhook 曾按 GF 页面生成的三组 secret 逐一测试，投递均为 `403 Invalid HTTP Response: 403`（含 GitHub 自身的 delivery）；已删除该 hook，改由 GF 自动同步 + 手动「更新设置并立即同步」触发。
+- 同步源先用 raw `main`（GitHub CDN 缓存约 5–10 分钟），后改为 release 资产；修改后 GF 版本从 0.2.4 升到 0.2.5，安装代码同步为 0.2.5。
 
 ## 历史：公开前的最后一步（已执行）
 
