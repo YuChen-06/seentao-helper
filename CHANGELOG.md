@@ -3,6 +3,12 @@
 All notable changes to this project are documented here. Format roughly follows
 [Keep a Changelog](https://keepachangelog.com/), versions follow SemVer.
 
+## [0.2.5] — 2026-12-14
+
+### Changed
+
+- Version bump to verify the Greasy Fork source-sync pipeline end to end.
+
 ## [0.2.4] — 2026-12-14
 
 ### Published
