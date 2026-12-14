@@ -3,9 +3,11 @@
 适用于新道云数智实践教学平台（`edu.seentao.com`）的非官方开源用户脚本，提供课程资源管理、资料归档及学习体验增强功能。
 
 - 安装（GitHub）：<https://github.com/YuChen-06/seentao-helper/raw/main/seentao-helper.user.js>
-- 安装（Greasy Fork）：发布后补充实际脚本主页
+- Greasy Fork 脚本主页：<https://greasyfork.org/zh-CN/scripts/610818-seentao-helper-%E6%96%B0%E9%81%93%E4%BA%91%E5%AD%A6%E4%B9%A0%E5%8A%A9%E6%89%8B>
+- 安装（Greasy Fork）：https://greasyfork.org/zh-CN/scripts/610818-seentao-helper-%E6%96%B0%E9%81%93%E4%BA%91%E5%AD%A6%E4%B9%A0%E5%8A%A9%E6%89%8B
 - 问题反馈：<https://github.com/YuChen-06/seentao-helper/issues>
 - 更新记录：<https://github.com/YuChen-06/seentao-helper/blob/main/CHANGELOG.md>
+- Releases：<https://github.com/YuChen-06/seentao-helper/releases>
 
 ## 主要功能
 
