@@ -4,15 +4,24 @@
 
 | 项 | 状态 |
 |---|---|
-| 远程仓库 | `https://github.com/YuChen-06/seentao-helper`（**private**） |
+| 远程仓库 | `https://github.com/YuChen-06/seentao-helper`（**public**） |
 | 分支 | `main` = 可安装脚本 + README/LICENSE/CHANGELOG；`develop` = 源码、测试、文档、CI |
 | CI | `ci` workflow 在 develop 通过（build → 差异检查 → 静态检查 → 单测 → 敏感信息扫描） |
-| 版本 | `0.1.0`（`userscript.meta.json`，构建时写入头部） |
+| 版本 | `0.2.4`（`userscript.meta.json`，构建时写入头部） |
+| Greasy Fork | <https://greasyfork.org/zh-CN/scripts/610818>（已发布） |
+| 同步 | GF 源同步 = raw `main`，模式「自动」；最后一次成功同步 2026-12-14 |
 | 脚本体积 | 约 47 KB，未压缩、未混淆，符合 Greasy Fork 2 MB 限制 |
 | 元数据 | `@name`、`@name:zh-CN`、`@namespace`、`@version`、`@description(:zh-CN)`、`@author`、`@license MIT`、`@match`、`@grant`、`@connect`、`@run-at`、`@supportURL` |
 | 隐私 | 无遥测、无上传；token 只在页面 `sessionStorage` |
 
-## 公开前的最后一步（需要人工确认）
+## 已完成（2026-12-14）
+
+- 仓库已转为 public，匿名可访问 API / raw / release 附件（均 200）。
+- Release：`v0.2.0` 至 `v0.2.4`；`v0.2.3` 起由 tag 触发的 `release` workflow 自动上传资产。
+- Greasy Fork 脚本 ID `610818`，版本 0.2.4，页面与安装代码均 200。
+- GitHub webhook 已添加（push 事件），但投递返回 `403 Invalid HTTP Response: 403`；GF 侧“最后一次成功同步”正常，以 GF 自动同步与手动“更新设置并立即同步”为准。
+
+## 历史：公开前的最后一步（已执行）
 
 1. 把仓库从 private 改为 public：
    ```bash
