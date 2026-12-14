@@ -3,6 +3,23 @@
 All notable changes to this project are documented here. Format roughly follows
 [Keep a Changelog](https://keepachangelog.com/), versions follow SemVer.
 
+## [0.2.6] — 2026-12-14
+
+### Fixed
+
+- Task navigation now resolves only after the platform really switched tasks; the old
+  breakpoint is kept when the click is ambiguous, unmatched or a no-op.
+- Identity cache is dropped when the platform account changes; classId overrides are
+  bound to the owning user; stale catalogs no longer survive a re-login.
+- Removed the duplicate fetch/XHR patch and production debug globals; the page hook now
+  publishes only `classId`. Test helpers load only with `seentao-helper.testMode=1`.
+- Inline images in teaching text are actually downloaded, type-checked, deduplicated and
+  rewritten to package-relative paths (the old `includeInlineImages` switch was inert).
+  Images shared by two chapters link back with `../0N-chapter/图片/...`.
+- Downloads: abort in-flight requests on cancel, stop retrying after cancel, reject HTML
+  responses, validate PDF/PPTX/image magic bytes, enforce a per-file size limit.
+- Release workflow also checks CHANGELOG and bundle size/no-eval; repo docs refreshed.
+
 ## [0.2.5] — 2026-12-14
 
 ### Changed
