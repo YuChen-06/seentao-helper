@@ -1,10 +1,10 @@
 // ==UserScript==
-// @name         Seentao Helper
-// @name:zh-CN   Seentao 学习助手
+// @name         Seentao Helper — 新道云学习助手
+// @name:zh-CN   Seentao Helper — 新道云学习助手
 // @namespace    https://github.com/YuChen-06/seentao-helper
-// @version      0.2.3
-// @description  Read-only helper for edu.seentao.com: course outline, material download and Markdown/ZIP export. No auto-answers, no progress faking.
-// @description:zh-CN Seentao 教学平台只读增强：课程目录、资料批量下载、Markdown/ZIP 归档。不自动答题、不伪造学习进度。
+// @version      0.2.4
+// @description  Read-only helper for edu.seentao.com: course outline, material download, Markdown/ZIP export, video queue. No auto-answers, no progress faking.
+// @description:zh-CN 新道云教学平台非官方辅助：课程目录、资料批量下载、Markdown/ZIP 归档、视频队列。只读，不自动答题、不伪造进度。
 // @author       YuChen-06
 // @license      MIT
 // @match        https://edu.seentao.com/runner_web/*
@@ -470,7 +470,7 @@
   const L = globalThis.SeentaoLib;
   if (!L) return;
 
-  const VERSION = "0.2.3";
+  const VERSION = "0.2.4";
   const PANEL_ID = "seentao-helper-panel";
   const FAB_ID = "seentao-helper-fab";
   const SETTINGS_KEY = "seentao-helper-settings";
