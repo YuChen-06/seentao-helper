@@ -22,7 +22,17 @@ if (!bundle.startsWith("// ==UserScript==")) problems.push("bundle has no usersc
 if (!bundle.includes(`// @version      ${meta.version}`)) problems.push("bundle version differs from meta");
 if (Buffer.byteLength(bundle, "utf8") > 2 * 1024 * 1024) problems.push("bundle exceeds Greasy Fork 2 MB limit");
 
-const forbidden = [/eval\s*\(/, /new Function\s*\(/, /document\.write\s*\(/, /@require\s+http:\/\//];
+const forbidden = [
+  /eval\s*\(/,
+  /new Function\s*\(/,
+  /document\.write\s*\(/,
+  /@require\s+http:\/\//,
+  /innerHTML\s*=/,
+  /sendBeacon\s*\(/,
+  /new WebSocket\s*\(/,
+  /@connect\s+http:\/\//,
+  /userToken\s*[:=]\s*["'][0-9a-f]{20,}/i,
+];
 for (const pattern of forbidden) {
   if (pattern.test(bundle)) problems.push(`forbidden pattern in bundle: ${pattern}`);
 }

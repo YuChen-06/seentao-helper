@@ -47,7 +47,8 @@ original attachment remains authoritative.
 
 - No call to `task/enter`, `task/complete`, `quiz/submit`, score endpoints or anything
   that mutates learning state.
-- No attempt to unlock answers (`isUnLock = 0` is respected).
+- No attempt to unlock answers. The script reads `isUnLock` only to display answer status; it
+  never renders a key the platform did not return.
 - No video playback automation.
 
 ## Stability risks

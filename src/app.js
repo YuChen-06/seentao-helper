@@ -67,9 +67,10 @@
   }
 
   function rememberIdentity(identity) {
-    state.identity = identity;
+    const { userToken, ...rest } = identity || {};
+    state.identity = rest;
     try {
-      sessionStorage.setItem(IDENTITY_KEY, JSON.stringify(identity));
+      sessionStorage.setItem(IDENTITY_KEY, JSON.stringify(rest));
     } catch (error) {
       /* ignore */
     }
@@ -102,7 +103,11 @@
       if (!text || text.indexOf("userToken=") === -1) return null;
       var p = new URLSearchParams(text), out = {};
       for (var i = 0; i < KEYS.length; i++) { var v = p.get(KEYS[i]); if (v) out[KEYS[i]] = v; }
-      if (out.userToken && out.classId) { window.__seentaoGrab.withToken += 1; window.__seentaoIdentity = out; return out; }
+      if (out.userToken && out.classId) {
+        window.__seentaoGrab.withToken += 1;
+        window.__seentaoClassId = out.classId;
+        return out;
+      }
     } catch (e) {}
     return null;
   }
@@ -179,18 +184,12 @@
 
   function liveIdentity() {
     const base = readQsIdentity() || {};
-    let captured = {};
-    try {
-      const pageWindow = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
-      captured = pageWindow.__seentaoIdentity || {};
-    } catch (error) {
-      captured = {};
-    }
-    const merged = { ...base, ...(state.identity || {}), ...captured };
+    const capped = state.identity || {};
+    const merged = { ...base, ...capped };
     const classId = readClassId();
     if (classId) merged.classId = classId;
-    if (merged.userToken) rememberIdentity(merged);
-    return merged.userToken ? merged : null;
+    if (!merged.userToken) return null;
+    return merged;
   }
 
   function installIdentityHook() {
@@ -236,6 +235,19 @@
     return { ...(liveIdentity() || {}), ...(extra || {}) };
   }
 
+  function withTimeout(ms) {
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), ms) : null;
+    return { signal: controller ? controller.signal : undefined, clear: () => timer && clearTimeout(timer) };
+  }
+
+  async function parseJson(response) {
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const type = response.headers.get("content-type") || "";
+    if (!type.includes("json")) throw new Error(`接口返回 ${type || "非 JSON"}，登录可能已失效`);
+    return response.json();
+  }
+
   async function apiPost(path, payload) {
     if (!liveIdentity()) throw new Error("尚未捕获登录参数，请先在本站正常打开任意课程页面。");
     const body = new URLSearchParams();
@@ -243,16 +255,23 @@
       if (value === undefined || value === null) continue;
       body.append(key, String(value));
     }
-    const response = await fetch(path, {
-      method: "POST",
-      credentials: "include",
-      headers: {
-        "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
-        Accept: "application/json, text/plain, */*",
-      },
-      body: body.toString(),
-    });
-    const data = await response.json();
+    const guard = withTimeout(45000);
+    let response;
+    try {
+      response = await fetch(path, {
+        method: "POST",
+        credentials: "include",
+        signal: guard.signal,
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+          Accept: "application/json, text/plain, */*",
+        },
+        body: body.toString(),
+      });
+    } finally {
+      guard.clear();
+    }
+    const data = await parseJson(response);
     if (String(data.code) !== "200") throw new Error(data.msg || `接口返回 ${data.code}`);
     return data;
   }
@@ -264,8 +283,14 @@
       if (value === undefined || value === null) continue;
       query.append(key, String(value));
     }
-    const response = await fetch(`${path}?${query.toString()}`, { credentials: "include" });
-    const data = await response.json();
+    const guard = withTimeout(45000);
+    let response;
+    try {
+      response = await fetch(`${path}?${query.toString()}`, { credentials: "include", signal: guard.signal });
+    } finally {
+      guard.clear();
+    }
+    const data = await parseJson(response);
     if (String(data.code) !== "200") throw new Error(data.msg || `接口返回 ${data.code}`);
     return data;
   }
@@ -293,23 +318,24 @@
     }
   }
 
+  const CONTENT_FIELDS = ["taskGuide", "taskRequire", "paintTaskRequire", "guide", "content", "requirement"];
+
   function taskContent(extend) {
     if (!extend || typeof extend !== "object") return "";
-    const candidates = [];
-    const walk = (node, path) => {
-      if (typeof node === "string") {
-        const decoded = decodeMaybeBase64(node);
-        if (decoded && decoded.length > 40) candidates.push(decoded);
-        return;
+    const sources = [extend, extend.dbeProjectTrain, extend.bizInfo].filter((item) => item && typeof item === "object");
+    for (const field of CONTENT_FIELDS) {
+      for (const source of sources) {
+        const decoded = decodeMaybeBase64(source[field]);
+        if (decoded && decoded.length > 40) return decoded;
       }
-      if (Array.isArray(node)) return node.forEach((item, index) => walk(item, `${path}[${index}]`));
-      if (node && typeof node === "object") {
-        for (const [key, value] of Object.entries(node)) walk(value, path ? `${path}.${key}` : key);
-      }
-    };
-    walk(extend, "");
-    candidates.sort((a, b) => b.length - a.length);
-    return candidates[0] || "";
+    }
+    if (typeof extend.note === "string" && extend.note.trim()) return extend.note.trim();
+    // Reference answers are only used when they are the sole authored text.
+    for (const source of sources) {
+      const decoded = decodeMaybeBase64(source.referenceAnswer);
+      if (decoded && decoded.length > 40) return decoded;
+    }
+    return "";
   }
 
   function attachmentOf(extend, task) {
@@ -357,7 +383,7 @@
       const chapterOut = { name: chapter.name, projects: [], quizzes: [] };
       for (const [projectIndex, project] of (chapter.projectList || []).entries()) {
         step(`读取项目 ${chapterIndex + 1}/${structure.data.length} · ${project.projectName}`);
-        const projectVersionId = project.id;
+        const projectVersionId = project.projectVersionId || project.id;
         const details = await apiPost("/api/runner/project/details", { projectVersionId });
         const subitems = (details.data && details.data.subitemList) || [];
         const projectOut = {
@@ -466,10 +492,15 @@
       };
       if (typeof GM_xmlhttpRequest === "function") GM_xmlhttpRequest(request);
       else {
-        fetch(url, { credentials: "omit" })
-          .then((response) => response.arrayBuffer())
+        const guard = withTimeout(120000);
+        fetch(url, { credentials: "omit", signal: guard.signal })
+          .then((response) => {
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            return response.arrayBuffer();
+          })
           .then((buffer) => resolve(new Uint8Array(buffer)))
-          .catch(reject);
+          .catch(reject)
+          .finally(guard.clear);
       }
       if (onProgress) request.onprogress = onProgress;
     });
@@ -572,6 +603,7 @@
   }
 
   async function buildPackage(markdownOnly) {
+    if (state.busy) throw new Error("已有导出任务在运行，请先取消或等待完成。");
     if (!state.catalog) {
       log("先读取课程结构…");
       state.catalog = await loadCatalog(log);
@@ -620,6 +652,21 @@
       else log(`完成 ${state.progress.done}/${items.length}。`);
     }
 
+    // Two chapters can slug to the same folder name; keep every entry distinct.
+    const seen = new Set();
+    for (const file of zipFiles) {
+      let candidate = file.path;
+      let counter = 2;
+      while (seen.has(candidate)) {
+        const dot = candidate.lastIndexOf(".");
+        candidate = dot > 0 ? `${candidate.slice(0, dot)}-${counter}${candidate.slice(dot)}` : `${candidate}-${counter}`;
+        counter += 1;
+      }
+      seen.add(candidate);
+      file.path = candidate;
+    }
+    const totalBytes = zipFiles.reduce((sum, file) => sum + (file.data ? file.data.length : 0), 0);
+    if (totalBytes > 300 * 1024 * 1024) log(`提示：本次内容约 ${(totalBytes / 1048576).toFixed(0)} MB，ZIP 在内存中构建，低内存设备可能失败。`);
     const zip = L.makeZip(zipFiles);
     const stamp = new Date().toISOString().slice(0, 10);
     saveBlob(zip, `${L.safeName(catalog.courseName)}-${stamp}.zip`, "application/zip");
@@ -692,7 +739,7 @@
   function renderPanel() {
     const panel = document.getElementById(PANEL_ID);
     if (!panel) return;
-    panel.innerHTML = "";
+    panel.replaceChildren();
 
     const header = el("header", {}, [
       el("span", { textContent: `Seentao Helper ${VERSION}` }),
@@ -917,10 +964,10 @@
   function boot() {
     if (!/\/runner_web\//.test(location.pathname)) return;
     mount();
-    const timer = setInterval(() => {
-      if (!document.getElementById(PANEL_ID)) mount();
-      else clearInterval(timer);
-    }, 2000);
+    const observer = new MutationObserver(() => {
+      if (!document.getElementById(PANEL_ID) || !document.getElementById(FAB_ID)) mount();
+    });
+    observer.observe(document.body, { childList: true, subtree: false });
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
@@ -929,7 +976,8 @@
   globalThis.SeentaoHelper = {
     version: VERSION,
     get identity() {
-      return state.identity;
+      const { userToken, ...safe } = liveIdentity() || {};
+      return safe;
     },
     get catalog() {
       return state.catalog;

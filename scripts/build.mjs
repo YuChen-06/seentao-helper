@@ -34,7 +34,7 @@ const header = [
   `// @supportURL   ${meta.namespace}/issues`,
   "// ==/UserScript==",
   "",
-  `/* Build: ${new Date().toISOString().slice(0, 10)} — generated from src/lib.js + src/app.js; do not edit here. */`,
+  "/* Generated from src/lib.js + src/app.js by scripts/build.mjs; do not edit here. */",
   "",
 ].join("\n");
 

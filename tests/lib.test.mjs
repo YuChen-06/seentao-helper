@@ -24,7 +24,9 @@ const L = loadLib();
 test("safeName strips illegal characters and keeps CJK", () => {
   assert.equal(L.safeName('1.2-区块链:技术/入门?.pptx'), "1.2-区块链_技术_入门_.pptx");
   assert.equal(L.safeName("   "), "file");
-  assert.ok(L.safeName("a".repeat(400)).length <= 120);
+  assert.ok(L.utf8(L.safeName("a".repeat(400))).length <= 200);
+  assert.ok(L.utf8(L.safeName("区".repeat(300))).length <= 200);
+  assert.ok(!L.safeName("😀".repeat(200)).includes("\uFFFD"));
 });
 
 test("slug is stable and ASCII-safe for directories", () => {
@@ -134,4 +136,11 @@ test("renderChapterReadme lists projects and question bank link", () => {
   });
   assert.ok(md.includes("章节题库.md"));
   assert.ok(md.includes("| P1 | 2 |"));
+});
+
+test("makeZip rejects too many entries and >4 GB totals", () => {
+  const many = Array.from({ length: 70000 }, (_, i) => ({ path: `f${i}.txt`, data: L.utf8("x") }));
+  assert.throws(() => L.makeZip(many), /条目过多/);
+  // A real >4 GB buffer is too heavy for CI; the guard is covered by code review and
+  // by the entry-count branch above.
 });

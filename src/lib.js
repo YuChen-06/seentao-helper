@@ -13,12 +13,17 @@
 
   const ILLEGAL = /[<>:"/\\|?*\u0000-\u001f]/g;
 
-  function safeName(name, fallback = "file", limit = 120) {
-    const cleaned = String(name || "")
+  function safeName(name, fallback = "file", limitBytes = 200) {
+    let cleaned = String(name || "")
       .replace(ILLEGAL, "_")
       .replace(/\s+/g, " ")
       .replace(/^[.\s]+|[.\s]+$/g, "");
-    return (cleaned || fallback).slice(0, limit);
+    if (!cleaned) cleaned = fallback;
+    if (utf8(cleaned).length <= limitBytes) return cleaned;
+    // Trim by Unicode code points so surrogate pairs are never split.
+    const chars = Array.from(cleaned);
+    while (chars.length && utf8(chars.join("")).length > limitBytes) chars.pop();
+    return chars.join("") || fallback;
   }
 
   function slug(text, limit = 60) {
@@ -78,7 +83,21 @@
     };
   }
 
+  const MAX_ENTRIES = 0xffff;
+  const MAX_TOTAL = 0xffffffff;
+
   function makeZip(files, when = new Date()) {
+    if (files.length > MAX_ENTRIES) {
+      throw new Error(`ZIP 条目过多（${files.length}），单个 ZIP 最多 ${MAX_ENTRIES} 个文件`);
+    }
+    let planned = 0;
+    for (const file of files) {
+      const data = file.data instanceof Uint8Array ? file.data : utf8(String(file.data ?? ""));
+      planned += data.length + 30 + utf8(file.path).length + 46 + utf8(file.path).length;
+    }
+    if (planned > MAX_TOTAL) {
+      throw new Error("ZIP 超过 4 GB，请取消视频或分章节导出");
+    }
     const stamp = dosDateTime(when);
     const chunks = [];
     const central = [];

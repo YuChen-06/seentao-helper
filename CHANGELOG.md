@@ -29,6 +29,17 @@ First working build, verified on live course pages (read-only).
 - Attachment export (cancelled after 45 s): 19 files, 0 failures, 48 MB ZIP, integrity OK.
 - Question bank generated for all 9 quizzes (279 questions).
 
+### Hardening after review
+
+- Build output no longer embeds a date (reproducible bundle, CI stays green).
+- Login token is never placed on `window` or returned by `SeentaoHelper.identity`;
+  only `classId` and non-sensitive identity fields are exposed.
+- ZIP writer rejects >65,535 entries and >4 GB totals instead of wrapping offsets.
+- Requests use timeouts/abort and validate HTTP status + content type.
+- SPA re-renders re-mount the panel via MutationObserver; export is re-entrancy guarded.
+- `project.projectVersionId || project.id`; content fields decoded explicitly.
+- Duplicate ZIP paths, filename byte limits, and cancel semantics handled.
+
 ### Known limitations
 
 - Answer keys are locked by the platform (`isUnLock = 0`); only error-book answers and

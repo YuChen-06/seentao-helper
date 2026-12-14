@@ -6,7 +6,6 @@ logged-in account.
 ## Unit tests (CI)
 
 ```bash
-npm ci          # no runtime deps; this only prepares node_modules metadata
 npm run build
 npm test        # ZIP writer, CRC32, Markdown renderers, identity parsing, naming
 npm run check   # metadata, bundle shape, forbidden patterns, secret scan
