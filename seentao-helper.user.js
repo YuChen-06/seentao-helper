@@ -1124,9 +1124,11 @@
             event.target.disabled = true;
             try {
               state.catalog = await loadCatalog(log);
+              state.catalogError = "";
               log(`已读取：${state.catalog.chapters.length} 章`);
             } catch (error) {
-              log(`读取失败：${error.message || error}`);
+              state.catalogError = String(error.message || error);
+              log(`读取失败：${state.catalogError}`);
             }
             renderPanel();
           },
@@ -1142,6 +1144,12 @@
       ]),
     );
 
+    if (state.catalogError && !state.catalog) {
+      const box = el("p", { textContent: "读取失败：" + state.catalogError });
+      box.style.color = "#b42318";
+      wrap.append(box);
+      return wrap;
+    }
     if (!state.catalog) {
       wrap.append(el("p", { textContent: "点击上方按钮读取当前账号的课程结构（只读）。" }));
       return wrap;
