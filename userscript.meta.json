@@ -2,7 +2,7 @@
   "name": "Seentao Helper",
   "nameZh": "Seentao 学习助手",
   "namespace": "https://github.com/YuChen-06/seentao-helper",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Read-only helper for edu.seentao.com: course outline, material download and Markdown/ZIP export. No auto-answers, no progress faking.",
   "descriptionZh": "Seentao 教学平台只读增强：课程目录、资料批量下载、Markdown/ZIP 归档。不自动答题、不伪造学习进度。",
   "author": "YuChen-06",

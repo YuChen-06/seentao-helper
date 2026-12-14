@@ -320,6 +320,41 @@
     return lines.join("\n");
   }
 
+  function fmtTime(seconds) {
+    if (!Number.isFinite(seconds) || seconds < 0) return "--:--";
+    const total = Math.floor(seconds);
+    return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+  }
+
+  function nextVideoTask(tasks, currentTaskId) {
+    if (!Array.isArray(tasks) || !tasks.length) return null;
+    const index = tasks.findIndex((task) => String(task.taskId) === String(currentTaskId));
+    if (index < 0) return tasks[0] || null;
+    return tasks[index + 1] || null;
+  }
+
+  function resumeSeconds(saved, duration) {
+    const value = Number(saved);
+    const total = Number(duration);
+    if (!Number.isFinite(value) || !Number.isFinite(total) || total <= 0) return null;
+    if (value < 3 || value > total - 3) return null;
+    return value;
+  }
+
+  function filterTasks(tasks, filters) {
+    return (tasks || []).filter((task) => {
+      const type = (filters && filters.type) || "all";
+      if (type === "video" && task.taskType !== 1) return false;
+      if (type === "quiz" && task.taskType !== 5) return false;
+      if (type === "practice" && !(task.taskType === 11 || task.taskType === 7)) return false;
+      if (type === "doc" && !(task.taskType === 2 || task.attachment)) return false;
+      const wanted = (filters && filters.state) || "all";
+      if (wanted === "done" && task.learnState !== "HAVE_LEARNED") return false;
+      if (wanted === "todo" && task.learnState === "HAVE_LEARNED") return false;
+      return true;
+    });
+  }
+
   /* ------------------------------------------------------------------ *
    * Identity capture helper
    * ------------------------------------------------------------------ */
@@ -378,6 +413,10 @@
     renderIndex,
     parseIdentity,
     parseIdentityFromUrl,
+    fmtTime,
+    nextVideoTask,
+    resumeSeconds,
+    filterTasks,
     IDENTITY_KEYS,
   };
 });

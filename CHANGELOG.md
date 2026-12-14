@@ -3,6 +3,27 @@
 All notable changes to this project are documented here. Format roughly follows
 [Keep a Changelog](https://keepachangelog.com/), versions follow SemVer.
 
+## [0.2.0] — 2026-12-14
+
+### Added
+
+- Video helper (off by default): chapter video queue, continuous playback, previous/next,
+  resume from a saved position, stop.
+- Task filters in the tree: type (documents/video/quiz/practice) and completion state.
+- Debug helpers (`setCatalog`, `setPosition`, `debug`) used by the browser harness.
+
+### Verified
+
+- Synthetic browser harness with a real `<video>` element: queue start, resume seek,
+  `ended` auto-advance to the next task, stop.
+- Real course structure still reads 5 chapters / 8 projects / 123 tasks.
+
+### Notes
+
+- Video features only control the page's real `<video>`; they never alter platform
+  learning records or fabricate watch time.
+- Background playback cannot be guaranteed; the wording in the panel says so.
+
 ## [0.1.0] — 2026-12-14
 
 First working build, verified on live course pages (read-only).

@@ -144,3 +144,41 @@ test("makeZip rejects too many entries and >4 GB totals", () => {
   // A real >4 GB buffer is too heavy for CI; the guard is covered by code review and
   // by the entry-count branch above.
 });
+
+test("fmtTime formats playback positions", () => {
+  assert.equal(L.fmtTime(0), "00:00");
+  assert.equal(L.fmtTime(65), "01:05");
+  assert.equal(L.fmtTime(-1), "--:--");
+  assert.equal(L.fmtTime(NaN), "--:--");
+});
+
+test("nextVideoTask walks the queue and stops at the end", () => {
+  const tasks = [{ taskId: "a" }, { taskId: "b" }, { taskId: "c" }];
+  assert.equal(L.nextVideoTask(tasks, "a").taskId, "b");
+  assert.equal(L.nextVideoTask(tasks, "c"), null);
+  assert.equal(L.nextVideoTask([], "a"), null);
+  assert.equal(L.nextVideoTask(tasks, "unknown").taskId, "a");
+});
+
+test("resumeSeconds ignores near-start and near-end positions", () => {
+  assert.equal(L.resumeSeconds(1, 100), null);
+  assert.equal(L.resumeSeconds(98, 100), null);
+  assert.equal(L.resumeSeconds(30, 100), 30);
+  assert.equal(L.resumeSeconds("30", "100"), 30);
+  assert.equal(L.resumeSeconds(undefined, 100), null);
+});
+
+test("filterTasks filters by type and learn state", () => {
+  const tasks = [
+    { taskType: 1, learnState: "LEARNING" },
+    { taskType: 2, learnState: "HAVE_LEARNED", attachment: {} },
+    { taskType: 5, learnState: "HAVE_LEARNED" },
+    { taskType: 11, learnState: "LEARNING" },
+  ];
+  assert.equal(L.filterTasks(tasks, { type: "video" }).length, 1);
+  assert.equal(L.filterTasks(tasks, { type: "quiz" }).length, 1);
+  assert.equal(L.filterTasks(tasks, { type: "practice" }).length, 1);
+  assert.equal(L.filterTasks(tasks, { state: "done" }).length, 2);
+  assert.equal(L.filterTasks(tasks, { state: "todo" }).length, 2);
+  assert.equal(L.filterTasks(tasks, { type: "all", state: "all" }).length, 4);
+});

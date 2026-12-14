@@ -32,6 +32,17 @@
     cancelled: false,
     log: [],
     progress: { done: 0, total: 0, label: "" },
+    filters: { type: "all", state: "all" },
+    video: {
+      enabled: false,
+      autoNext: true,
+      resume: true,
+      queue: [],
+      index: -1,
+      positions: loadPositions(),
+      current: null,
+      lastError: "",
+    },
   };
 
   /* ------------------------------------------------------------------ *
@@ -226,6 +237,154 @@
       patchedSend.__seentaoHelper = true;
       pageWindow.XMLHttpRequest.prototype.send = patchedSend;
     }
+  }
+
+  function loadPositions() {
+    try {
+      const raw = typeof GM_getValue === "function" ? GM_getValue("seentao-helper-positions", null) : null;
+      return raw ? JSON.parse(raw) : {};
+    } catch (error) {
+      return {};
+    }
+  }
+
+  function savePositions() {
+    try {
+      const raw = JSON.stringify(state.video.positions);
+      if (typeof GM_setValue === "function") GM_setValue("seentao-helper-positions", raw);
+      else localStorage.setItem("seentao-helper-positions", raw);
+    } catch (error) {
+      /* ignore */
+    }
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Video helper (opt-in). It never fabricates watch time: it only
+   * seeks, plays, pauses and clicks the task the platform itself shows.
+   * ------------------------------------------------------------------ */
+  function videoTasks() {
+    if (!state.catalog) return [];
+    const out = [];
+    state.catalog.chapters.forEach((chapter, chapterIndex) => {
+      chapter.projects.forEach((project) => {
+        project.tasks.forEach((task) => {
+          if (task.taskType === 1) {
+            out.push({ ...task, chapterName: chapter.name, chapterIndex, projectName: project.projectName });
+          }
+        });
+      });
+    });
+    return out;
+  }
+
+  function currentTaskId() {
+    try {
+      const raw = sessionStorage.getItem("student_task");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.id) return String(parsed.id);
+      }
+    } catch (error) {
+      /* ignore */
+    }
+    return "";
+  }
+
+  function pageVideo() {
+    const list = [...document.querySelectorAll("video")].filter((video) => video.readyState >= 0);
+    if (!list.length) return null;
+    return list.sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0];
+  }
+
+  const fmtTime = L.fmtTime;
+
+  function attachVideo(video) {
+    if (!video || video.__seentaoBound) return;
+    video.__seentaoBound = true;
+    video.addEventListener("loadedmetadata", () => {
+      const taskId = currentTaskId();
+      const saved = state.video.positions[taskId];
+      const resumeAt = state.video.resume ? L.resumeSeconds(saved, video.duration) : null;
+      if (resumeAt !== null) {
+        video.currentTime = resumeAt;
+        log(`已恢复播放位置 ${fmtTime(resumeAt)}`);
+      }
+      state.video.current = { taskId, duration: video.duration };
+      renderPanel();
+    });
+    video.addEventListener("timeupdate", () => {
+      const taskId = currentTaskId();
+      if (!taskId || !Number.isFinite(video.currentTime) || video.currentTime < 3) return;
+      const now = Date.now();
+      if (now - (attachVideo._lastSave || 0) < 5000) return;
+      attachVideo._lastSave = now;
+      state.video.positions[taskId] = Math.floor(video.currentTime);
+      savePositions();
+    });
+    video.addEventListener("ended", () => {
+      const taskId = currentTaskId();
+      if (taskId) delete state.video.positions[taskId];
+      savePositions();
+      if (!state.video.enabled || !state.video.autoNext) return;
+      const queue = state.video.queue.length ? state.video.queue : videoTasks();
+      const next = L.nextVideoTask(queue, taskId);
+      if (!next) {
+        log("视频队列已结束。");
+        return;
+      }
+      log(`切换到下一个视频：${next.name}`);
+      navigateToTask(next);
+    });
+    video.addEventListener("pause", () => renderPanel());
+    video.addEventListener("play", () => renderPanel());
+  }
+
+  function startVideoWatcher() {
+    const scan = () => {
+      const video = pageVideo();
+      if (video) attachVideo(video);
+    };
+    scan();
+    const observer = new MutationObserver(scan);
+    observer.observe(document.body, { childList: true, subtree: true });
+
+    // The platform swaps the <video> source or reuses the element when the user
+    // opens another task; re-apply the saved position when the task id changes.
+    setInterval(() => {
+      const video = pageVideo();
+      if (!video) return;
+      const taskId = currentTaskId();
+      if (!taskId || taskId === attachVideo._taskForResume) return;
+      attachVideo._taskForResume = taskId;
+      const saved = state.video.positions[taskId];
+      const resumeAt = state.video.resume ? L.resumeSeconds(saved, video.duration) : null;
+      if (resumeAt !== null) {
+        video.currentTime = resumeAt;
+        log(`已恢复「${taskId}」的播放位置 ${fmtTime(resumeAt)}`);
+      }
+    }, 1500);
+    document.addEventListener("visibilitychange", () => {
+      const video = pageVideo();
+      if (!video) return;
+      if (document.hidden) log("标签页已切到后台；平台或浏览器可能暂停媒体，本脚本不伪造播放状态。");
+      else if (!video.paused) renderPanel();
+    });
+  }
+
+  function navigateToTask(task) {
+    const nodes = [...document.querySelectorAll("span,div,a,li")].filter(
+      (node) => node.textContent && node.textContent.trim() === task.name,
+    );
+    const target = nodes.find((node) => node.offsetParent !== null);
+    if (!target) {
+      state.video.lastError = `未在当前页面找到任务「${task.name}」，请手动打开后继续。`;
+      log(state.video.lastError);
+      renderPanel();
+      return false;
+    }
+    target.click();
+    state.video.lastError = "";
+    return true;
   }
 
   /* ------------------------------------------------------------------ *
@@ -749,6 +908,7 @@
     const tabs = el("div", { className: "tabs" });
     [
       ["tree", "目录"],
+      ["video", "视频"],
       ["export", "导出"],
       ["settings", "设置"],
     ].forEach(([key, label]) => {
@@ -762,6 +922,7 @@
 
     const body = el("div", { className: "body" });
     if (activeTab === "tree") body.append(renderTree());
+    if (activeTab === "video") body.append(renderVideo());
     if (activeTab === "export") body.append(renderExport());
     if (activeTab === "settings") body.append(renderSettings());
 
@@ -810,6 +971,40 @@
       return wrap;
     }
 
+    const filterRow = el("div", { className: "row" });
+    const typeSelect = el("select");
+    [
+      ["all", "全部类型"],
+      ["doc", "文档/PPT/PDF"],
+      ["video", "视频"],
+      ["quiz", "测验"],
+      ["practice", "实践/画板"],
+    ].forEach(([value, label]) => {
+      const option = el("option", { value, textContent: label });
+      if (state.filters.type === value) option.selected = true;
+      typeSelect.append(option);
+    });
+    typeSelect.onchange = () => {
+      state.filters.type = typeSelect.value;
+      renderPanel();
+    };
+    const stateSelect = el("select");
+    [
+      ["all", "全部状态"],
+      ["done", "已完成"],
+      ["todo", "未完成"],
+    ].forEach(([value, label]) => {
+      const option = el("option", { value, textContent: label });
+      if (state.filters.state === value) option.selected = true;
+      stateSelect.append(option);
+    });
+    stateSelect.onchange = () => {
+      state.filters.state = stateSelect.value;
+      renderPanel();
+    };
+    filterRow.append(typeSelect, stateSelect);
+    wrap.append(filterRow);
+
     const tree = el("div", { className: "tree" });
     state.catalog.chapters.forEach((chapter, chapterIndex) => {
       tree.append(el("h4", { textContent: `${chapterIndex + 1}. ${chapter.name}` }));
@@ -822,19 +1017,150 @@
           ]),
         );
         const sub = el("ul");
-        project.tasks.forEach((task) => {
-          sub.append(
-            el("li", {}, [
-              document.createTextNode(`${task.name} `),
-              el("span", { className: "badge", textContent: L.typeLabel(task.taskType) }),
-            ]),
-          );
-        });
+        L.filterTasks(project.tasks, state.filters)
+          .forEach((task) => {
+            sub.append(
+              el("li", {}, [
+                document.createTextNode(`${task.name} `),
+                el("span", { className: "badge", textContent: L.typeLabel(task.taskType) }),
+              ]),
+            );
+          });
         list.append(sub);
       });
       tree.append(list);
     });
     wrap.append(tree);
+    return wrap;
+  }
+
+  function renderVideo() {
+    const wrap = el("div");
+    const video = state.video;
+    const enable = el("input", { type: "checkbox", checked: video.enabled });
+    enable.onchange = () => {
+      video.enabled = enable.checked;
+      if (!video.enabled) {
+        video.queue = [];
+        video.index = -1;
+      }
+      renderPanel();
+    };
+    const auto = el("input", { type: "checkbox", checked: video.autoNext });
+    auto.onchange = () => {
+      video.autoNext = auto.checked;
+    };
+    const resume = el("input", { type: "checkbox", checked: video.resume });
+    resume.onchange = () => {
+      video.resume = resume.checked;
+      savePositions();
+    };
+
+    wrap.append(
+      el("label", {}, [enable, document.createTextNode("启用播放辅助（默认关闭）")]),
+      el("label", {}, [auto, document.createTextNode("视频结束后切换到下一任务")]),
+      el("label", {}, [resume, document.createTextNode("记住并恢复播放位置")]),
+      el("p", {
+        textContent:
+          "只控制页面里真实的 <video> 元素，不修改平台学习记录。后台播放取决于浏览器与平台策略，无法保证。",
+      }),
+    );
+
+    const tasks = videoTasks();
+    if (!tasks.length) {
+      wrap.append(el("p", { textContent: "先读取课程结构，或本课程没有视频任务。" }));
+      const status = el("pre", { id: "sh-log", textContent: state.log.join("\n") });
+      wrap.append(status);
+      return wrap;
+    }
+
+    const buttons = el("div", { className: "row" }, [
+      el("button", {
+        className: "act",
+        textContent: "从当前任务开始",
+        onclick: () => {
+          const current = currentTaskId();
+          const position = tasks.findIndex((task) => task.taskId === current);
+          state.video.queue = tasks;
+          state.video.index = position >= 0 ? position : 0;
+          log(`视频队列已建立：${tasks.length} 个视频，当前第 ${state.video.index + 1} 个。`);
+          renderPanel();
+        },
+      }),
+      el("button", {
+        className: "act",
+        textContent: "播放/暂停",
+        onclick: () => {
+          const element = pageVideo();
+          if (!element) {
+            log("当前页面没有视频元素。");
+            renderPanel();
+            return;
+          }
+          if (element.paused) element.play().catch((error) => log(`播放失败：${error.message}`));
+          else element.pause();
+        },
+      }),
+      el("button", {
+        className: "act",
+        textContent: "下一个",
+        onclick: () => {
+          const queue = state.video.queue.length ? state.video.queue : tasks;
+          const next = L.nextVideoTask(queue, currentTaskId());
+          if (next) navigateToTask(next);
+          else log("已经是最后一个视频。");
+          renderPanel();
+        },
+      }),
+      el("button", {
+        className: "act",
+        textContent: "停止",
+        onclick: () => {
+          state.video.enabled = false;
+          state.video.queue = [];
+          const element = pageVideo();
+          if (element) element.pause();
+          log("已停止播放辅助。");
+          renderPanel();
+        },
+      }),
+    ]);
+    wrap.append(buttons);
+
+    const element = pageVideo();
+    if (element) {
+      wrap.append(
+        el("p", {
+          textContent: `当前视频：${fmtTime(element.currentTime)} / ${fmtTime(element.duration)} · ${
+            element.paused ? "已暂停" : "播放中"
+          }`,
+        }),
+      );
+    } else {
+      wrap.append(el("p", { textContent: "当前页面未检测到视频元素。" }));
+    }
+    if (video.lastError) {
+      const box = el("p", { textContent: video.lastError });
+      box.style.color = "#b42318";
+      wrap.append(box);
+    }
+
+    const list = el("div", { className: "tree" });
+    tasks.forEach((task, index) => {
+      const button = el("button", {
+        className: "act",
+        textContent: `${index + 1}. ${task.chapterName} · ${task.name}`,
+        onclick: () => {
+          state.video.queue = tasks;
+          state.video.index = index;
+          navigateToTask(task);
+          renderPanel();
+        },
+      });
+      list.append(el("div", { className: "row" }, [button]));
+    });
+    wrap.append(list);
+    wrap.append(el("pre", { id: "sh-log", textContent: state.log.join("\n") }));
     return wrap;
   }
 
@@ -964,6 +1290,7 @@
   function boot() {
     if (!/\/runner_web\//.test(location.pathname)) return;
     mount();
+    startVideoWatcher();
     const observer = new MutationObserver(() => {
       if (!document.getElementById(PANEL_ID) || !document.getElementById(FAB_ID)) mount();
     });
@@ -983,6 +1310,15 @@
       return state.catalog;
     },
     open: () => togglePanel(true),
+    setCatalog: (catalog) => {
+      state.catalog = catalog;
+      renderPanel();
+    },
+    setPosition: (taskId, seconds) => {
+      state.video.positions[taskId] = seconds;
+      savePositions();
+    },
+    debug: () => ({ positions: state.video.positions, queue: state.video.queue.map((t) => t.taskId), task: currentTaskId() }),
     refresh: async () => {
       state.catalog = await loadCatalog(log);
       return state.catalog;
